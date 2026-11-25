@@ -36,7 +36,6 @@ class ChessGameState {
         return c
     }
 
-    /** Formats a UCI move like "g1f3" into readable chess notation like "Nf3", "Bxc4", "O-O". */
     fun formatUciReadable(uci: String): String {
         if (uci.length < 4) return uci
         val fc = uci[0] - 'a'; val fr = '8' - uci[1]

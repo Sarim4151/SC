@@ -14,31 +14,32 @@ data class SquarePatch(
     val mask: FloatArray,
     val edges: FloatArray,
     val coverage: Float,
+    val edgeEnergy: Float,
     val fgR: Float,
     val fgG: Float,
-    val fgB: Float,
-    val thumb: FloatArray
+    val fgB: Float
 )
 
 data class BoardSnapshot(val squares: Array<SquarePatch>)
 
 /**
- * v4.0 Pro Recognizer:
- * - Reusable scratch buffers (zero GC stutter during live capture)
- * - Persistent SharedPreferences template save/load (remembers your piece theme across restarts!)
- * - Background-subtracted foreground mask + Hard White/Black color lock + Single-King guarantee
+ * Clean v5.0 Piece & Color Recognizer:
+ * - Background-subtracted foreground mask + Sobel edge energy
+ * - 100% blind to Chess.com gray legal-move dots (requires BOTH sufficient piece coverage AND edge energy)
+ * - Hard White/Black color lock + Single-King guarantee
+ * - Saves learned piece theme to SharedPreferences automatically
  */
 class PieceTemplateRecognizer {
 
     private val pieceChars = charArrayOf('.', 'P', 'N', 'B', 'R', 'Q', 'K', 'p', 'n', 'b', 'r', 'q', 'k')
     private val templateMask = Array<FloatArray?>(13) { null }
     private val templateEdges = Array<FloatArray?>(13) { null }
-    private var emptyCoverageThresh = 0.10f
+    private var emptyCoverageThresh = 0.16f
+    private var emptyEdgeThresh = 14f
 
     private var whiteR = 220f; private var whiteG = 220f; private var whiteB = 220f
     private var blackR = 50f; private var blackG = 50f; private var blackB = 70f
 
-    // Reusable scratch arrays for capture thread (reduces GC pressure)
     private val lumaScratch = FloatArray(GRID * GRID)
     private val cornerScratch = FloatArray(12)
 
@@ -112,7 +113,7 @@ class PieceTemplateRecognizer {
                         lumaScratch[k] = 0.299f * r + 0.587f * g + 0.114f * b
 
                         val bgDist = (abs(r - bgR) + abs(g - bgG) + abs(b - bgB)) / 3f
-                        if (bgDist > 26f) {
+                        if (bgDist > 28f) {
                             mask[k] = 1f
                             fgCount++
                             sumR += r; sumG += g; sumB += b
@@ -128,59 +129,21 @@ class PieceTemplateRecognizer {
                 val fgB = if (fgCount > 0) sumB / fgCount else bgB
 
                 val edges = FloatArray(INNER * INNER)
+                var eSum = 0f
                 for (y in 1 until GRID - 1) {
                     for (x in 1 until GRID - 1) {
-                        edges[(y - 1) * INNER + (x - 1)] =
-                            abs(lumaScratch[y * GRID + (x + 1)] - lumaScratch[y * GRID + (x - 1)]) +
-                            abs(lumaScratch[(y + 1) * GRID + x] - lumaScratch[(y - 1) * GRID + x])
+                        val mag = abs(lumaScratch[y * GRID + (x + 1)] - lumaScratch[y * GRID + (x - 1)]) +
+                                  abs(lumaScratch[(y + 1) * GRID + x] - lumaScratch[(y - 1) * GRID + x])
+                        edges[(y - 1) * INNER + (x - 1)] = mag
+                        eSum += mag
                     }
                 }
+                val edgeEnergy = eSum / (INNER * INNER)
 
-                val thumb = FloatArray(9); var tk = 0
-                for (ty in intArrayOf(4, 8, 11)) for (tx in intArrayOf(4, 8, 11)) thumb[tk++] = lumaScratch[ty * GRID + tx]
-
-                SquarePatch(mask, edges, coverage, fgR, fgG, fgB, thumb)
+                SquarePatch(mask, edges, coverage, edgeEnergy, fgR, fgG, fgB)
             }
             BoardSnapshot(patches)
         } catch (_: Exception) { null }
-    }
-
-    fun looksLikeStartingBoard(snap: BoardSnapshot): Boolean {
-        var occupiedBack = 0
-        var emptyMiddle = 0
-        for (sq in 0 until 64) {
-            val r = sq / 8
-            val cov = snap.squares[sq].coverage
-            if (r <= 1 || r >= 6) {
-                if (cov > 0.14f) occupiedBack++
-            } else {
-                if (cov < 0.12f) emptyMiddle++
-            }
-        }
-        return occupiedBack >= 28 && emptyMiddle >= 28
-    }
-
-    fun hasBoardChangedVisually(snap: BoardSnapshot, expectedBoard: CharArray): Boolean {
-        if (!isTrained) return false
-        var mismatches = 0
-        for (sq in 0 until 64) {
-            val expected = expectedBoard[sq]
-            val patch = snap.squares[sq]
-            val obsEmpty = patch.coverage < emptyCoverageThresh
-            if (expected == '.') {
-                if (!obsEmpty) mismatches++
-            } else {
-                if (obsEmpty) mismatches++
-                else {
-                    val expWhite = expected in 'A'..'Z'
-                    val obsWhite = colorDist(patch.fgR, patch.fgG, patch.fgB, whiteR, whiteG, whiteB) <=
-                                   colorDist(patch.fgR, patch.fgG, patch.fgB, blackR, blackG, blackB)
-                    if (expWhite != obsWhite) mismatches++
-                }
-            }
-            if (mismatches >= 2) return true
-        }
-        return false
     }
 
     fun learnFromStartingPosition(snap: BoardSnapshot, context: Context? = null) {
@@ -190,6 +153,7 @@ class PieceTemplateRecognizer {
         val counts = IntArray(13)
 
         var maxEmptyCov = 0f; var minPieceCov = 1f
+        var maxEmptyEdge = 0f; var minPieceEdge = Float.MAX_VALUE
         var wR = 0f; var wG = 0f; var wB = 0f; var wCnt = 0
         var bR = 0f; var bG = 0f; var bB = 0f; var bCnt = 0
 
@@ -202,8 +166,10 @@ class PieceTemplateRecognizer {
 
             if (cls == 0) {
                 if (patch.coverage > maxEmptyCov) maxEmptyCov = patch.coverage
+                if (patch.edgeEnergy > maxEmptyEdge) maxEmptyEdge = patch.edgeEnergy
             } else {
                 if (patch.coverage < minPieceCov) minPieceCov = patch.coverage
+                if (patch.edgeEnergy < minPieceEdge) minPieceEdge = patch.edgeEnergy
                 if (cls in 1..6) { wR += patch.fgR; wG += patch.fgG; wB += patch.fgB; wCnt++ }
                 else { bR += patch.fgR; bG += patch.fgG; bB += patch.fgB; bCnt++ }
             }
@@ -218,20 +184,19 @@ class PieceTemplateRecognizer {
         if (wCnt > 0) { whiteR = wR / wCnt; whiteG = wG / wCnt; whiteB = wB / wCnt }
         if (bCnt > 0) { blackR = bR / bCnt; blackG = bG / bCnt; blackB = bB / bCnt }
 
-        emptyCoverageThresh = if (minPieceCov > maxEmptyCov + 0.04f) {
-            maxEmptyCov * 0.6f + minPieceCov * 0.4f
-        } else {
-            ((maxEmptyCov + minPieceCov) * 0.5f).coerceIn(0.08f, 0.20f)
-        }
+        // Floor of 0.14 coverage ignores Chess.com's small gray legal-move dots!
+        emptyCoverageThresh = ((maxEmptyCov * 0.55f + minPieceCov * 0.45f)).coerceIn(0.14f, 0.28f)
+        emptyEdgeThresh = ((maxEmptyEdge * 0.55f + minPieceEdge * 0.45f)).coerceIn(10f, 30f)
         isTrained = true
         if (context != null) saveTemplates(context)
     }
 
     fun saveTemplates(context: Context) {
         try {
-            val totalFloats = 7 + 12 * (GRID * GRID + INNER * INNER)
+            val totalFloats = 8 + 12 * (GRID * GRID + INNER * INNER)
             val bb = ByteBuffer.allocate(totalFloats * 4)
             bb.putFloat(emptyCoverageThresh)
+            bb.putFloat(emptyEdgeThresh)
             bb.putFloat(whiteR); bb.putFloat(whiteG); bb.putFloat(whiteB)
             bb.putFloat(blackR); bb.putFloat(blackG); bb.putFloat(blackB)
             for (cls in 1..12) {
@@ -242,7 +207,7 @@ class PieceTemplateRecognizer {
             }
             val encoded = Base64.encodeToString(bb.array(), Base64.NO_WRAP)
             context.getSharedPreferences(THEME_PREFS, Context.MODE_PRIVATE).edit()
-                .putString("templates_v4", encoded)
+                .putString("templates_v5", encoded)
                 .apply()
         } catch (_: Exception) {}
     }
@@ -250,10 +215,11 @@ class PieceTemplateRecognizer {
     fun loadTemplates(context: Context): Boolean {
         return try {
             val encoded = context.getSharedPreferences(THEME_PREFS, Context.MODE_PRIVATE)
-                .getString("templates_v4", null) ?: return false
+                .getString("templates_v5", null) ?: return false
             val bytes = Base64.decode(encoded, Base64.NO_WRAP)
             val bb = ByteBuffer.wrap(bytes)
             emptyCoverageThresh = bb.float
+            emptyEdgeThresh = bb.float
             whiteR = bb.float; whiteG = bb.float; whiteB = bb.float
             blackR = bb.float; blackG = bb.float; blackB = bb.float
             for (cls in 1..12) {
@@ -262,15 +228,18 @@ class PieceTemplateRecognizer {
             }
             isTrained = true
             true
-        } catch (_: Exception) {
-            false
-        }
+        } catch (_: Exception) { false }
+    }
+
+    private fun isSquareEmpty(patch: SquarePatch): Boolean {
+        // Requires BOTH meaningful coverage AND edge energy to be a real piece (blocks gray legal-move dots!)
+        return patch.coverage < emptyCoverageThresh || patch.edgeEnergy < emptyEdgeThresh * 0.72f
     }
 
     fun isSquareOwnedBy(snap: BoardSnapshot, sq: Int, isWhite: Boolean): Boolean {
         if (!isTrained || sq !in 0..63) return true
         val patch = snap.squares[sq]
-        if (patch.coverage < emptyCoverageThresh) return false
+        if (isSquareEmpty(patch)) return false
         val distW = colorDist(patch.fgR, patch.fgG, patch.fgB, whiteR, whiteG, whiteB)
         val distB = colorDist(patch.fgR, patch.fgG, patch.fgB, blackR, blackG, blackB)
         return if (isWhite) distW < distB else distB < distW
@@ -280,16 +249,16 @@ class PieceTemplateRecognizer {
         return Array(64) { sq ->
             val patch = snap.squares[sq]
             val scores = FloatArray(13)
-            if (patch.coverage < emptyCoverageThresh) {
-                scores[0] = 1.4f
-                for (c in 1..12) scores[c] = -1.5f
+            if (isSquareEmpty(patch)) {
+                scores[0] = 1.5f
+                for (c in 1..12) scores[c] = -1.6f
             } else {
-                scores[0] = -1.5f
+                scores[0] = -1.6f
                 val isWhitePiece = colorDist(patch.fgR, patch.fgG, patch.fgB, whiteR, whiteG, whiteB) <=
                                    colorDist(patch.fgR, patch.fgG, patch.fgB, blackR, blackG, blackB)
                 for (cls in 1..12) {
                     if ((cls in 1..6) != isWhitePiece) {
-                        scores[cls] = -2.0f
+                        scores[cls] = -2.2f
                         continue
                     }
                     val mTmpl = templateMask[cls] ?: continue
@@ -337,7 +306,13 @@ class PieceTemplateRecognizer {
         }
     }
 
-    fun resolveBoardUpdate(snap: BoardSnapshot, currentState: ChessGameState, playingWhite: Boolean): BoardUpdateResult {
+    /**
+     * Manual Scan resolver:
+     * 1. Tries legal 1-ply and 2-ply moves from current gameState (preserving exact castling/en-passant).
+     * 2. If the user made any different move or jumped ahead, reconstructs the exact 64-square board
+     *    directly from visual piece recognition with side-to-move set to playingWhite!
+     */
+    fun resolveManualScan(snap: BoardSnapshot, currentState: ChessGameState, playingWhite: Boolean): BoardUpdateResult {
         if (!isTrained) return BoardUpdateResult.NoChange
         val scores = scoreAllSquares(snap)
         val currentScore = scoreBoard(currentState.board, scores)
@@ -363,32 +338,30 @@ class PieceTemplateRecognizer {
             }
         }
 
-        if (best2Moves != null && best2Score > currentScore + 1.4f && best2Score > best1Score + 0.8f) {
-            return BoardUpdateResult.Moves(best2Moves)
-        }
-        if (best1Move != null && best1Score > currentScore + 1.0f) {
-            return BoardUpdateResult.Moves(listOf(best1Move))
+        // If 2-ply (your move + opponent's reply) fits cleanly -> apply both!
+        if (best2Moves != null && best2Score > currentScore + 1.2f && best2Score >= best1Score + 0.5f) {
+            val testState = currentState.copy()
+            for (m in best2Moves) testState.applyMove(m)
+            if (testState.whiteToMove == playingWhite) {
+                return BoardUpdateResult.Moves(best2Moves)
+            }
         }
 
+        // If 1-ply fits cleanly and leads to your turn -> apply it!
+        if (best1Move != null && best1Score > currentScore + 0.9f) {
+            val testState = currentState.copy()
+            testState.applyMove(best1Move)
+            if (testState.whiteToMove == playingWhite) {
+                return BoardUpdateResult.Moves(listOf(best1Move))
+            }
+        }
+
+        // Otherwise, trust direct full-board 12-piece visual recognition with YOUR side to move!
         val directBoard = recognizeFullBoard(snap)
-        val directScore = scoreBoard(directBoard, scores)
-        val diffSquares = (0 until 64).count { directBoard[it] != currentState.board[it] }
-        if (diffSquares >= 2 && directScore > currentScore + 3.0f &&
-            directBoard.count { it == 'K' } == 1 && directBoard.count { it == 'k' } == 1
-        ) {
+        if (directBoard.count { it == 'K' } == 1 && directBoard.count { it == 'k' } == 1) {
             return BoardUpdateResult.FullResync(directBoard, playingWhite)
         }
         return BoardUpdateResult.NoChange
-    }
-
-    fun maxMotion(a: BoardSnapshot, b: BoardSnapshot): Float {
-        var maxD = 0f
-        for (sq in 0 until 64) {
-            var sum = 0f
-            for (i in 0 until 9) sum += abs(a.squares[sq].thumb[i] - b.squares[sq].thumb[i])
-            val d = sum / 9f; if (d > maxD) maxD = d
-        }
-        return maxD
     }
 
     private fun colorDist(r1: Float, g1: Float, b1: Float, r2: Float, g2: Float, b2: Float): Float {

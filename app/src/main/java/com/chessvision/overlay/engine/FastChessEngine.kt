@@ -34,9 +34,8 @@ object FastChessEngine {
             }
             if (completed || depth == 1) { bestMove = currentBest; bestScore = currentScore }
         }
-        val cpWhite = if (state.whiteToMove) bestScore else -bestScore
         val p = bestScore / 100.0
-        return EngineResult(bestMove.toUci(), if (p >= 0) String.format("+%.1f", p) else String.format("%.1f", p), "AI", cpWhite, null, null, "Local fallback")
+        return EngineResult(bestMove.toUci(), if (p >= 0) String.format("+%.1f", p) else String.format("%.1f", p), "AI")
     }
 
     private fun negamax(state: ChessGameState, depth: Int, alphaIn: Int, beta: Int, deadline: Long): Int {

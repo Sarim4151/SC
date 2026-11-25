@@ -13,7 +13,6 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
@@ -21,7 +20,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.chessvision.overlay.engine.ChessGameState
-import com.chessvision.overlay.engine.CloudChessApi
 import com.chessvision.overlay.engine.StockfishEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,8 +32,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvEngineDiag: TextView
     private lateinit var rgSide: RadioGroup
     private lateinit var rgSpeed: RadioGroup
-    private lateinit var cbOnlineMode: CheckBox
-    private lateinit var cbShowEvalBar: CheckBox
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -47,9 +43,9 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val playingWhite = rgSide.checkedRadioButtonId == R.id.rbWhite
             val moveTimeMs = when (rgSpeed.checkedRadioButtonId) {
-                R.id.rbUltraFast -> 90L
+                R.id.rbUltraFast -> 100L
                 R.id.rbStrong -> 400L
-                else -> 180L
+                else -> 200L
             }
             val serviceIntent = Intent(this, ChessOverlayService::class.java).apply {
                 action = ChessOverlayService.ACTION_START
@@ -57,11 +53,9 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ChessOverlayService.EXTRA_RESULT_DATA, result.data)
                 putExtra(ChessOverlayService.EXTRA_PLAYING_WHITE, playingWhite)
                 putExtra(ChessOverlayService.EXTRA_MOVE_TIME_MS, moveTimeMs)
-                putExtra(ChessOverlayService.EXTRA_ONLINE_MODE, cbOnlineMode.isChecked)
-                putExtra(ChessOverlayService.EXTRA_SHOW_EXTRAS, cbShowEvalBar.isChecked)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            tvStatus.text = "Status: Pro Overlay running! Open your chess app."
+            tvStatus.text = "Status: Overlay running! Open your chess app."
         } else {
             tvStatus.text = "Status: Screen capture permission denied."
         }
@@ -75,8 +69,6 @@ class MainActivity : AppCompatActivity() {
         tvEngineDiag = findViewById(R.id.tvEngineDiag)
         rgSide = findViewById(R.id.rgSide)
         rgSpeed = findViewById(R.id.rgSpeed)
-        cbOnlineMode = findViewById(R.id.cbOnlineMode)
-        cbShowEvalBar = findViewById(R.id.cbShowEvalBar)
 
         runEngineSelfTest()
 
@@ -119,23 +111,19 @@ class MainActivity : AppCompatActivity() {
     private fun runEngineSelfTest() {
         CoroutineScope(Dispatchers.IO).launch {
             val probe = StockfishEngine(applicationContext)
-            probe.start(threads = 2, hashMb = 32)
-            val state = ChessGameState()
-            val sfRes = probe.findBestMove(state, 90L)
+            probe.start(threads = 1, hashMb = 16)
+            val sfRes = probe.findBestMove(ChessGameState(), 100L)
             val isSf = !probe.usingFallback && sfRes?.engineTag == "SF"
             val info = probe.diagnosticMessage
             probe.stop()
 
-            val cloudRes = CloudChessApi.queryBestAnalysis(state)
-            val cloudStatus = if (cloudRes != null) "Online Cloud OK" else "Offline"
-
             withContext(Dispatchers.Main) {
                 if (isSf) {
                     tvEngineDiag.setTextColor(Color.parseColor("#10B981"))
-                    tvEngineDiag.text = "Stockfish READY ($info) • $cloudStatus"
+                    tvEngineDiag.text = "Engine: Stockfish READY ($info)"
                 } else {
                     tvEngineDiag.setTextColor(Color.parseColor("#FBBF24"))
-                    tvEngineDiag.text = "Fallback AI ($info) • $cloudStatus"
+                    tvEngineDiag.text = "Engine: Fallback AI ($info)"
                 }
             }
         }
