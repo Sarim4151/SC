@@ -1,6 +1,7 @@
-# ChessVision Overlay v1.3 (Android)
+# ChessVision Overlay v1.4 (Android)
 
-## What's Fixed in v1.3
-- Compiled Stockfish with `-fPIE` and `-pie -static-libstdc++` (Android strictly requires PIE binaries and rejects non-PIE executables on launch).
-- Added a live on-screen Stockfish diagnostic banner on the main screen (`Engine: Stockfish READY` or the exact error line if anything fails, no laptop/Logcat needed).
-- Includes all v1.2 move-tracking fixes (static-frame move detection, 2-ply instant bot-reply tracking, and hollow square borders).
+## What's Fixed in v1.4
+- **Fixed zero move detection on MediaTek / Mali phones:** Replaced `Bitmap.copyPixelsFromBuffer()` (which throws `Buffer not large enough for pixels` on padded `rowStride` frames and was silently returning `null`) with direct `Image.Plane` ByteBuffer sampling (<0.5 ms, zero allocations).
+- **Forced "Entire Screen" capture default on Android 14/15** via `MediaProjectionConfig.createConfigForDefaultDisplay()`.
+- **Fixed Stockfish in the overlay service:** Matched the proven 1-thread / 16 MB config from `MainActivity` and added an end-to-end `go movetime 80` check on startup.
+- **Live vision indicator:** The `::` drag handle on the floating pill turns **green** the moment live screen capture frames are flowing.

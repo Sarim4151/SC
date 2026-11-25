@@ -20,29 +20,19 @@ class ArrowOverlayView(context: Context) : View(context) {
     private var showBoardOutline: Boolean = false
 
     private val fromBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(220, 16, 185, 129)
-        style = Paint.Style.STROKE
-        strokeWidth = 7f
+        color = Color.argb(220, 16, 185, 129); style = Paint.Style.STROKE; strokeWidth = 7f
     }
     private val toBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(245, 52, 211, 153)
-        style = Paint.Style.STROKE
-        strokeWidth = 9f
+        color = Color.argb(245, 52, 211, 153); style = Paint.Style.STROKE; strokeWidth = 9f
     }
     private val arrowLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(215, 16, 185, 129)
-        style = Paint.Style.STROKE
-        strokeWidth = 14f
-        strokeCap = Paint.Cap.ROUND
+        color = Color.argb(215, 16, 185, 129); style = Paint.Style.STROKE; strokeWidth = 14f; strokeCap = Paint.Cap.ROUND
     }
     private val arrowHeadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(235, 16, 185, 129)
-        style = Paint.Style.FILL
+        color = Color.argb(235, 16, 185, 129); style = Paint.Style.FILL
     }
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(130, 16, 185, 129)
-        style = Paint.Style.STROKE
-        strokeWidth = 4f
+        color = Color.argb(130, 16, 185, 129); style = Paint.Style.STROKE; strokeWidth = 4f
     }
 
     fun updateOverlay(rect: Rect?, moveUci: String?, isWhite: Boolean, outline: Boolean = false) {
@@ -66,10 +56,7 @@ class ArrowOverlayView(context: Context) : View(context) {
         val stc = if (playingWhite) tc else 7 - tc
         val str = if (playingWhite) tr else 7 - tr
 
-        val sqW = rect.width() / 8f
-        val sqH = rect.height() / 8f
-        val pad = 4f
-
+        val sqW = rect.width() / 8f; val sqH = rect.height() / 8f; val pad = 4f
         val fromRect = RectF(rect.left + sfc * sqW + pad, rect.top + sfr * sqH + pad, rect.left + (sfc + 1) * sqW - pad, rect.top + (sfr + 1) * sqH - pad)
         val toRect = RectF(rect.left + stc * sqW + pad, rect.top + str * sqH + pad, rect.left + (stc + 1) * sqW - pad, rect.top + (str + 1) * sqH - pad)
 

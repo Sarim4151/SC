@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -18,6 +19,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.chessvision.overlay.engine.ChessGameState
 import com.chessvision.overlay.engine.StockfishEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,7 +55,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ChessOverlayService.EXTRA_MOVE_TIME_MS, moveTimeMs)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            tvStatus.text = "Status: Overlay running! Open any chess app."
+            tvStatus.text = "Status: Overlay running! Open your chess app."
         } else {
             tvStatus.text = "Status: Screen capture permission denied."
         }
@@ -96,7 +98,14 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+            val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                projectionManager.createScreenCaptureIntent(
+                    MediaProjectionConfig.createConfigForDefaultDisplay()
+                )
+            } else {
+                projectionManager.createScreenCaptureIntent()
+            }
+            mediaProjectionLauncher.launch(captureIntent)
         }
 
         findViewById<Button>(R.id.btnStopOverlay).setOnClickListener {
@@ -112,13 +121,14 @@ class MainActivity : AppCompatActivity() {
         CoroutineScope(Dispatchers.IO).launch {
             val probe = StockfishEngine(applicationContext)
             probe.start(threads = 1, hashMb = 16)
-            val fallback = probe.usingFallback
+            val testRes = probe.findBestMove(ChessGameState(), 80L)
+            val isSf = !probe.usingFallback && testRes?.engineTag == "SF"
             val info = probe.diagnosticMessage
             probe.stop()
             withContext(Dispatchers.Main) {
-                if (!fallback) {
+                if (isSf) {
                     tvEngineDiag.setTextColor(Color.parseColor("#10B981"))
-                    tvEngineDiag.text = "Engine: Stockfish READY ($info)"
+                    tvEngineDiag.text = "Engine: Stockfish READY ($info, test=${testRes?.bestMove})"
                 } else {
                     tvEngineDiag.setTextColor(Color.parseColor("#FBBF24"))
                     tvEngineDiag.text = "Engine: Fallback AI ($info)"

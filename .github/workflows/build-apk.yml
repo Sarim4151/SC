@@ -34,7 +34,6 @@ jobs:
             sdkmanager "ndk;26.3.11579264"
             NDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/26.3.11579264"
           fi
-          echo "Using NDK: $NDK_DIR"
           TOOLCHAIN_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export PATH="$TOOLCHAIN_BIN:$PATH"
 
@@ -43,16 +42,12 @@ jobs:
           make -j"$(nproc)" net
 
           CXX_BIN=$(ls "$TOOLCHAIN_BIN"/aarch64-linux-android2*-clang++ 2>/dev/null | sort -V | head -n 1)
-          echo "Compiling Stockfish with: $CXX_BIN"
           make -j"$(nproc)" build \
             ARCH=armv8 \
             COMP=ndk \
             COMPCXX="$CXX_BIN" \
             EXTRACXXFLAGS="-fPIE" \
             EXTRALDFLAGS="-pie -static-libstdc++"
-
-          file stockfish
-          llvm-readelf -d stockfish | grep NEEDED || true
 
           mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
           cp stockfish "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"

@@ -14,7 +14,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="ChessVision Overlay v1.3"
+            android:text="ChessVision Overlay v1.4"
             android:textColor="#F8FAFC"
             android:textSize="26sp"
             android:textStyle="bold" />
@@ -24,7 +24,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Engine check: testing Stockfish..."
+            android:text="Engine check: testing Stockfish move..."
             android:textColor="#FBBF24"
             android:textSize="13sp" />
 
@@ -157,7 +157,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
             android:lineSpacingExtra="4dp"
-            android:text="How to use:\n1. Start Overlay and approve screen capture.\n2. Open any chess app and start a NEW game.\n3. Tap Lock once to align the green 8x8 frame.\n4. Tap New right before move 1. Every move (including instant bot replies) updates automatically!"
+            android:text="How to use properly:\n1. Tap Start Overlay -> choose ENTIRE SCREEN.\n2. Open your chess app and start a NEW game.\n3. Tap Lock once to line up the green 8x8 box.\n4. Tap New before move 1 (green :: means live vision is active)."
             android:textColor="#94A3B8"
             android:textSize="13sp" />
     </LinearLayout>

@@ -38,40 +38,25 @@ object FastChessEngine {
     fun findBestMove(state: ChessGameState, timeLimitMs: Long = 160L): EngineResult? {
         val legal = state.generateLegalMoves()
         if (legal.isEmpty()) return null
-
         val deadline = System.currentTimeMillis() + timeLimitMs.coerceIn(60L, 600L)
         var bestMove = legal[0]
         var bestScore = 0
-
         for (depth in 1..4) {
             if (System.currentTimeMillis() >= deadline && depth > 1) break
             var currentBest = bestMove
             var currentScore = Int.MIN_VALUE / 2
             var alpha = -100000
             val beta = 100000
-
-            val ordered = orderMoves(state, legal, bestMove)
             var completed = true
-            for (m in ordered) {
-                if (System.currentTimeMillis() >= deadline && depth > 1) {
-                    completed = false
-                    break
-                }
-                val next = state.copy()
-                next.applyMove(m)
+            for (m in orderMoves(state, legal, bestMove)) {
+                if (System.currentTimeMillis() >= deadline && depth > 1) { completed = false; break }
+                val next = state.copy(); next.applyMove(m)
                 val score = -negamax(next, depth - 1, -beta, -alpha, deadline)
-                if (score > currentScore) {
-                    currentScore = score
-                    currentBest = m
-                }
+                if (score > currentScore) { currentScore = score; currentBest = m }
                 if (score > alpha) alpha = score
             }
-            if (completed || depth == 1) {
-                bestMove = currentBest
-                bestScore = currentScore
-            }
+            if (completed || depth == 1) { bestMove = currentBest; bestScore = currentScore }
         }
-
         val pawns = bestScore / 100.0
         val evalText = if (pawns >= 0) String.format("+%.1f", pawns) else String.format("%.1f", pawns)
         return EngineResult(bestMove.toUci(), evalText, "AI")
@@ -81,12 +66,9 @@ object FastChessEngine {
         if (depth == 0 || System.currentTimeMillis() >= deadline) return evaluate(state)
         val moves = state.generateLegalMoves()
         if (moves.isEmpty()) return if (state.isCurrentKingInCheck()) -90000 - depth else 0
-
-        var alpha = alphaIn
-        var best = Int.MIN_VALUE / 2
+        var alpha = alphaIn; var best = Int.MIN_VALUE / 2
         for (m in orderMoves(state, moves, null)) {
-            val next = state.copy()
-            next.applyMove(m)
+            val next = state.copy(); next.applyMove(m)
             val score = -negamax(next, depth - 1, -beta, -alpha, deadline)
             if (score > best) best = score
             if (score > alpha) alpha = score
@@ -115,10 +97,7 @@ object FastChessEngine {
             val isWhite = p in 'A'..'Z'
             val pstIdx = if (isWhite) idx else (7 - idx / 8) * 8 + (idx % 8)
             val base = pieceValue(p) + when (p.uppercaseChar()) {
-                'P' -> pawnPst[pstIdx]
-                'N' -> knightPst[pstIdx]
-                'B' -> bishopPst[pstIdx]
-                else -> 0
+                'P' -> pawnPst[pstIdx]; 'N' -> knightPst[pstIdx]; 'B' -> bishopPst[pstIdx]; else -> 0
             }
             score += if (isWhite) base else -base
         }
@@ -126,12 +105,6 @@ object FastChessEngine {
     }
 
     private fun pieceValue(p: Char): Int = when (p.uppercaseChar()) {
-        'P' -> 100
-        'N' -> 320
-        'B' -> 330
-        'R' -> 500
-        'Q' -> 900
-        'K' -> 20000
-        else -> 0
+        'P' -> 100; 'N' -> 320; 'B' -> 330; 'R' -> 500; 'Q' -> 900; 'K' -> 20000; else -> 0
     }
 }

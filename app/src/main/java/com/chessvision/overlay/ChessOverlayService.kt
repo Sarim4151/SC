@@ -7,7 +7,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
@@ -30,8 +30,6 @@ import com.chessvision.overlay.engine.ChessGameState
 import com.chessvision.overlay.engine.StockfishEngine
 import com.chessvision.overlay.ui.ArrowOverlayView
 import com.chessvision.overlay.ui.CalibrationOverlayView
-import com.chessvision.overlay.vision.BoardDetector
-import com.chessvision.overlay.vision.LiteRTPieceClassifier
 import com.chessvision.overlay.vision.SquareAnalyzer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,11 +54,11 @@ class ChessOverlayService : Service() {
     private var arrowView: ArrowOverlayView? = null
     private var controlPillView: View? = null
     private var calibrationView: CalibrationOverlayView? = null
+    private var tvDragHandle: TextView? = null
     private var tvBestMove: TextView? = null
     private var btnFlipSide: Button? = null
 
     private lateinit var stockfish: StockfishEngine
-    private lateinit var liteRTClassifier: LiteRTPieceClassifier
     private val gameState = ChessGameState()
     private val squareAnalyzer = SquareAnalyzer()
 
@@ -68,6 +66,7 @@ class ChessOverlayService : Service() {
     @Volatile private var moveTimeMs = 160L
     @Volatile private var lockedBoardRect: Rect? = null
     @Volatile private var isUpdatingOverlay = false
+    @Volatile private var gotFirstFrame = false
 
     private var screenWidth = 1080
     private var screenHeight = 2400
@@ -77,7 +76,6 @@ class ChessOverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         stockfish = StockfishEngine(this)
-        liteRTClassifier = LiteRTPieceClassifier(this)
         readDisplayMetrics()
         loadSavedBoardRect()
     }
@@ -151,14 +149,14 @@ class ChessOverlayService : Service() {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
             ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = 140 }
 
+            tvDragHandle = pill.findViewById(R.id.tvDragHandle)
             tvBestMove = pill.findViewById(R.id.tvBestMove)
             btnFlipSide = pill.findViewById(R.id.btnFlipSide)
             btnFlipSide?.text = if (playingWhite) "W" else "B"
             tvBestMove?.setOnClickListener { serviceScope.launch { analyzeCurrentPosition() } }
 
-            val dragHandle = pill.findViewById<TextView>(R.id.tvDragHandle)
             var ix = 0; var iy = 0; var tx = 0f; var ty = 0f
-            dragHandle.setOnTouchListener { _, event ->
+            tvDragHandle?.setOnTouchListener { _, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> { ix = pillParams.x; iy = pillParams.y; tx = event.rawX; ty = event.rawY; true }
                     MotionEvent.ACTION_MOVE -> { pillParams.x = ix + (event.rawX - tx).toInt(); pillParams.y = iy + (event.rawY - ty).toInt(); windowManager.updateViewLayout(pill, pillParams); true }
@@ -196,53 +194,63 @@ class ChessOverlayService : Service() {
         proj.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopSelf() } }, null)
         mediaProjection = proj
         imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 3)
-        virtualDisplay = proj.createVirtualDisplay("ChessVisionCapture", screenWidth, screenHeight, screenDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader!!.surface, null, null)
+        virtualDisplay = proj.createVirtualDisplay(
+            "ChessVisionCapture", screenWidth, screenHeight, screenDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader!!.surface, null, null
+        )
     }
 
     private fun startEngineAndLoop() {
         captureLoopJob?.cancel()
         captureLoopJob = serviceScope.launch {
             withContext(Dispatchers.Main) { tvBestMove?.text = "INIT..." }
-            stockfish.start(threads = 2, hashMb = 64)
+            // Use the exact proven 1-thread / 16MB config first so Stockfish starts cleanly on all devices
+            stockfish.start(threads = 1, hashMb = 16)
             if (playingWhite) analyzeCurrentPosition()
             else withContext(Dispatchers.Main) { tvBestMove?.text = "${if (stockfish.usingFallback) "AI" else "SF"} WAIT" }
 
             while (isActive) {
                 delay(120L)
                 if (calibrationView != null || isUpdatingOverlay) continue
-                val frame = acquireLatestBitmap()
-                try { processTick(frame) } finally { frame?.recycle() }
+                val rect = lockedBoardRect ?: continue
+                val sig = captureBoardSignature(rect)
+                if (sig != null && !gotFirstFrame) {
+                    gotFirstFrame = true
+                    withContext(Dispatchers.Main) {
+                        tvDragHandle?.setTextColor(Color.parseColor("#10B981"))
+                    }
+                }
+                processTick(sig, rect)
             }
         }
     }
 
-    private suspend fun processTick(frame: Bitmap?) {
-        var rect = lockedBoardRect
-        if (rect == null) {
-            if (frame == null) return
-            rect = BoardDetector.detectBoard(frame)
-            if (rect != null) {
-                lockedBoardRect = rect
-                squareAnalyzer.resetBaseline(frame, rect, playingWhite)
-                withContext(Dispatchers.Main) { arrowView?.updateOverlay(rect, null, playingWhite, outline = true); tvBestMove?.text = "LOCKED" }
-                if (gameState.whiteToMove == playingWhite) analyzeCurrentPosition()
-            }
-            return
+    private fun captureBoardSignature(rect: Rect): FloatArray? {
+        val image = try { imageReader?.acquireLatestImage() } catch (_: Exception) { null } ?: return null
+        return try {
+            squareAnalyzer.extractSignatureFromImage(image, rect, playingWhite)
+        } finally {
+            image.close()
         }
+    }
+
+    private suspend fun processTick(sig: FloatArray?, rect: Rect) {
         if (!squareAnalyzer.hasBaseline()) {
-            if (frame == null) return
-            if (liteRTClassifier.isAvailable) liteRTClassifier.classifyBoard(frame, rect, playingWhite)?.let { gameState.setFromGrid(it, playingWhite) }
-            squareAnalyzer.resetBaseline(frame, rect, playingWhite)
-            if (gameState.whiteToMove == playingWhite) analyzeCurrentPosition()
+            if (sig == null) return
+            squareAnalyzer.setBaseline(sig)
             return
         }
-        val detectedMoves = squareAnalyzer.detectMoves(frame, rect, playingWhite, gameState)
+        val detectedMoves = squareAnalyzer.detectMoves(sig, gameState)
         if (detectedMoves.isNotEmpty()) {
             for (m in detectedMoves) gameState.applyMove(m)
-            if (gameState.whiteToMove == playingWhite) analyzeCurrentPosition()
-            else {
+            if (gameState.whiteToMove == playingWhite) {
+                analyzeCurrentPosition()
+            } else {
                 isUpdatingOverlay = true
-                withContext(Dispatchers.Main) { arrowView?.updateOverlay(rect, null, playingWhite, outline = false); tvBestMove?.text = "WAIT..." }
+                withContext(Dispatchers.Main) {
+                    arrowView?.updateOverlay(rect, null, playingWhite, outline = false)
+                    tvBestMove?.text = "WAIT..."
+                }
                 resyncBaselineAfterOverlayChange(rect)
                 isUpdatingOverlay = false
             }
@@ -265,15 +273,19 @@ class ChessOverlayService : Service() {
                 }
             }
             if (rect != null) resyncBaselineAfterOverlayChange(rect)
-        } finally { isUpdatingOverlay = false }
+        } finally {
+            isUpdatingOverlay = false
+        }
     }
 
     private suspend fun resyncBaselineAfterOverlayChange(rect: Rect) {
-        delay(110L)
-        val postOverlayFrame = acquireLatestBitmap()
-        if (postOverlayFrame != null) {
-            try { squareAnalyzer.resetBaseline(postOverlayFrame, rect, playingWhite) } finally { postOverlayFrame.recycle() }
-        } else squareAnalyzer.syncBaselineToLastFrame()
+        delay(120L)
+        val postSig = captureBoardSignature(rect)
+        if (postSig != null) {
+            squareAnalyzer.setBaseline(postSig)
+        } else {
+            squareAnalyzer.syncBaselineToLastFrame()
+        }
     }
 
     private fun resetGameAndAnalyze() {
@@ -283,28 +295,21 @@ class ChessOverlayService : Service() {
                 gameState.reset()
                 val rect = lockedBoardRect
                 withContext(Dispatchers.Main) { arrowView?.updateOverlay(rect, null, playingWhite, outline = false) }
-                delay(90L)
-                val frame = acquireLatestBitmap()
-                if (frame != null && rect != null) { squareAnalyzer.resetBaseline(frame, rect, playingWhite); frame.recycle() }
-                else squareAnalyzer.clear()
-            } finally { isUpdatingOverlay = false }
+                delay(100L)
+                val sig = if (rect != null) captureBoardSignature(rect) else null
+                if (sig != null) {
+                    gotFirstFrame = true
+                    withContext(Dispatchers.Main) { tvDragHandle?.setTextColor(Color.parseColor("#10B981")) }
+                    squareAnalyzer.setBaseline(sig)
+                } else {
+                    squareAnalyzer.clear()
+                }
+            } finally {
+                isUpdatingOverlay = false
+            }
             if (playingWhite) analyzeCurrentPosition()
             else withContext(Dispatchers.Main) { tvBestMove?.text = "${if (stockfish.usingFallback) "AI" else "SF"} WAIT" }
         }
-    }
-
-    private fun acquireLatestBitmap(): Bitmap? {
-        val image = try { imageReader?.acquireLatestImage() } catch (_: Exception) { null } ?: return null
-        return try {
-            val plane = image.planes[0]
-            val pixelStride = plane.pixelStride
-            val rowPadding = plane.rowStride - pixelStride * screenWidth
-            val padded = Bitmap.createBitmap(screenWidth + rowPadding / pixelStride, screenHeight, Bitmap.Config.ARGB_8888)
-            padded.copyPixelsFromBuffer(plane.buffer)
-            val cropped = Bitmap.createBitmap(padded, 0, 0, screenWidth, screenHeight)
-            padded.recycle()
-            cropped
-        } catch (_: Exception) { null } finally { image.close() }
     }
 
     private fun readDisplayMetrics() {
@@ -328,7 +333,7 @@ class ChessOverlayService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         captureLoopJob?.cancel(); serviceScope.cancel()
-        stockfish.stop(); liteRTClassifier.close(); removeCalibrationView()
+        stockfish.stop(); removeCalibrationView()
         arrowView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         controlPillView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         virtualDisplay?.release(); imageReader?.close(); mediaProjection?.stop()

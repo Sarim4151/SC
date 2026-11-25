@@ -37,13 +37,13 @@ class StockfishEngine(private val context: Context) {
     var diagnosticMessage = "not tested"
         private set
 
-    suspend fun start(threads: Int = 2, hashMb: Int = 64): Boolean = withContext(Dispatchers.IO) {
+    suspend fun start(threads: Int = 1, hashMb: Int = 16): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (isReady && process?.isAlive == true) return@withLock true
-            val ok = withTimeoutOrNull(4500L) {
+            val ok = withTimeoutOrNull(6000L) {
                 startNativeStockfish(threads, hashMb)
             } ?: run {
-                diagnosticMessage = "timeout waiting for Stockfish"
+                diagnosticMessage = "timeout starting Stockfish"
                 false
             }
 
@@ -63,7 +63,7 @@ class StockfishEngine(private val context: Context) {
             val libDir = context.applicationInfo.nativeLibraryDir
             val binary = File(libDir, "libstockfish.so")
             if (!binary.exists()) {
-                diagnosticMessage = "libstockfish.so not found in $libDir"
+                diagnosticMessage = "libstockfish.so missing in $libDir"
                 return false
             }
             binary.setExecutable(true, false)
@@ -82,7 +82,7 @@ class StockfishEngine(private val context: Context) {
             val (uciOk, uciLog) = waitForToken("uciok")
             if (!uciOk) {
                 val exitCode = try { proc.exitValue() } catch (_: Exception) { -999 }
-                diagnosticMessage = "exit=$exitCode: ${uciLog.take(120)}"
+                diagnosticMessage = "uci exit=$exitCode: ${uciLog.take(100)}"
                 return false
             }
             sendRaw("setoption name Threads value $threads")
@@ -90,7 +90,7 @@ class StockfishEngine(private val context: Context) {
             sendRaw("isready")
             val (readyOk, readyLog) = waitForToken("readyok")
             if (!readyOk) {
-                diagnosticMessage = "not ready: ${readyLog.take(120)}"
+                diagnosticMessage = "ready fail: ${readyLog.take(100)}"
                 return false
             }
             isReady = true
@@ -110,18 +110,30 @@ class StockfishEngine(private val context: Context) {
         moveTimeMs: Long = 160L
     ): EngineResult? = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (!isReady && !usingFallback) {
+                // Ensure engine is started before first query
+                val ok = withTimeoutOrNull(6000L) { startNativeStockfish(1, 16) } ?: false
+                if (!ok) {
+                    stopInternal()
+                    usingFallback = true
+                }
+            }
             if (isReady && process?.isAlive == true && !usingFallback) {
                 val fen = state.toFen()
-                val nativeResult = withTimeoutOrNull(moveTimeMs + 2500L) {
+                val nativeResult = withTimeoutOrNull(moveTimeMs + 3500L) {
                     queryNativeStockfish(fen, moveTimeMs)
                 }
                 if (nativeResult != null) return@withLock nativeResult
+                diagnosticMessage = "go failed/timeout (last=$lastGoLine)"
                 stopInternal()
                 usingFallback = true
             }
             return@withLock FastChessEngine.findBestMove(state, moveTimeMs)
         }
     }
+
+    @Volatile
+    private var lastGoLine = ""
 
     private fun queryNativeStockfish(fen: String, moveTimeMs: Long): EngineResult? {
         return try {
@@ -131,6 +143,7 @@ class StockfishEngine(private val context: Context) {
             var latestEval = ""
             while (true) {
                 val line = reader?.readLine() ?: return null
+                lastGoLine = line.take(80)
                 if (line.startsWith("info") && line.contains(" score ")) {
                     latestEval = parseScore(line)
                 }
@@ -145,6 +158,7 @@ class StockfishEngine(private val context: Context) {
             }
             null
         } catch (e: Exception) {
+            lastGoLine = "${e.javaClass.simpleName}: ${e.message}"
             Log.e(TAG, "Stockfish query exception", e)
             null
         }
@@ -176,9 +190,7 @@ class StockfishEngine(private val context: Context) {
         val sb = StringBuilder()
         while (true) {
             val line = reader?.readLine() ?: return false to sb.toString().trim()
-            if (sb.length < 300) {
-                sb.append(line).append('\n')
-            }
+            if (sb.length < 300) sb.append(line).append('\n')
             if (line.trim() == token) return true to sb.toString().trim()
         }
     }
