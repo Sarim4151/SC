@@ -80,13 +80,14 @@
         android:layout_height="32dp"
         android:layout_marginStart="4dp"
         android:minWidth="0dp"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp"
-        android:backgroundTint="#1E293B"
-        android:text="W"
+        android:paddingStart="7dp"
+        android:paddingEnd="7dp"
+        android:backgroundTint="#F8FAFC"
+        android:text="♔ W"
         android:textAllCaps="false"
-        android:textColor="#F8FAFC"
-        android:textSize="11sp" />
+        android:textColor="#0F172A"
+        android:textSize="11sp"
+        android:textStyle="bold" />
 
     <Button
         android:id="@+id/btnResetGame"

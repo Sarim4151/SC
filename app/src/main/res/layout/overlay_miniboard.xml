@@ -25,7 +25,22 @@
             android:textStyle="bold" />
 
         <Button
+            android:id="@+id/btnMiniFlipSide"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:minWidth="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:backgroundTint="#F8FAFC"
+            android:text="♔ W"
+            android:textAllCaps="false"
+            android:textColor="#0F172A"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <Button
             android:id="@+id/btnPlayBest"
+            android:layout_marginStart="4dp"
             android:layout_width="wrap_content"
             android:layout_height="30dp"
             android:minWidth="0dp"

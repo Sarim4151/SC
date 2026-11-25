@@ -293,18 +293,35 @@ class PieceTemplateRecognizer {
         val test = ChessGameState()
         test.setFromRecognizedBoard(board, nextWhiteToMove)
         if (!test.isLegalForStockfish()) {
-            val attackerRange = if (nextWhiteToMove) 2..5 else 8..11
-            for (sq in 0 until 64) {
-                val cls = charToClass(board[sq])
-                if (cls !in attackerRange) continue
-                val orig = board[sq]
-                val alts = attackerRange.filter { it != cls }.sortedByDescending { scores[sq][it] }
-                for (alt in alts) {
-                    board[sq] = pieceChars[alt]
-                    test.setFromRecognizedBoard(board, nextWhiteToMove)
-                    if (test.isLegalForStockfish()) return board
+            val attackerRange = if (nextWhiteToMove) 1..5 else 7..11
+            repeat(4) {
+                test.setFromRecognizedBoard(board, nextWhiteToMove)
+                if (test.isLegalForStockfish()) return board
+                var repaired = false
+                for (sq in 0 until 64) {
+                    val cls = charToClass(board[sq])
+                    if (cls !in attackerRange) continue
+                    val orig = board[sq]
+                    val alts = attackerRange.filter { it != cls }.sortedByDescending { scores[sq][it] }
+                    for (alt in alts) {
+                        val row = sq / 8
+                        if ((pieceChars[alt] == 'P' || pieceChars[alt] == 'p') && (row == 0 || row == 7)) continue
+                        board[sq] = pieceChars[alt]
+                        test.setFromRecognizedBoard(board, nextWhiteToMove)
+                        if (test.isLegalForStockfish()) return board
+                    }
+                    // If opponent king is still in check, downgrade sliders (Q/R/B) to Knight if it stops checking
+                    if (orig.uppercaseChar() in charArrayOf('Q', 'R', 'B')) {
+                        val knightChar = if (nextWhiteToMove) 'N' else 'n'
+                        board[sq] = knightChar
+                        test.setFromRecognizedBoard(board, nextWhiteToMove)
+                        if (test.isLegalForStockfish()) return board
+                        repaired = true
+                        break
+                    }
+                    board[sq] = orig
                 }
-                board[sq] = orig
+                if (!repaired) return board
             }
         }
         return board
@@ -331,32 +348,57 @@ class PieceTemplateRecognizer {
         }
     }
 
+    fun occupancyColorMismatches(board: CharArray, snap: BoardSnapshot): Int {
+        var mis = 0
+        for (sq in 0 until 64) {
+            val p = board[sq]
+            val patch = snap.squares[sq]
+            val emptyVis = isSquareEmpty(patch)
+            if (p == '.') {
+                if (!emptyVis) mis++
+            } else {
+                if (emptyVis) mis++
+                else if ((p in 'A'..'Z') != isPatchWhitePiece(patch)) mis++
+            }
+        }
+        return mis
+    }
+
     fun resolveManualScan(snap: BoardSnapshot, currentState: ChessGameState, playingWhite: Boolean): BoardUpdateResult {
         if (!isTrained) return BoardUpdateResult.NoChange
-        val scores = scoreAllSquares(snap); val currentScore = scoreBoard(currentState.board, scores)
+        val scores = scoreAllSquares(snap)
+        val curMis = occupancyColorMismatches(currentState.board, snap)
+        // If current state already matches 100% of squares and it's our turn, keep it!
+        if (curMis == 0 && currentState.whiteToMove == playingWhite && currentState.isLegalForStockfish()) {
+            return BoardUpdateResult.NoChange
+        }
+
+        val currentScore = scoreBoard(currentState.board, scores)
         val legal1 = currentState.generateLegalMoves()
-        var best1Move: ChessMove? = null; var best1Score = Float.NEGATIVE_INFINITY
+        var best1Move: ChessMove? = null; var best1Score = Float.NEGATIVE_INFINITY; var best1Mis = 99
         val scored1 = ArrayList<Pair<ChessMove, Float>>(legal1.size)
         for (m in legal1) {
             val next = currentState.copy(); next.applyMove(m)
-            val s = scoreBoard(next.board, scores)
+            val mis = occupancyColorMismatches(next.board, snap)
+            val s = scoreBoard(next.board, scores) - mis * 6.0f
             scored1.add(m to s)
-            if (s > best1Score) { best1Score = s; best1Move = m }
+            if (s > best1Score) { best1Score = s; best1Move = m; best1Mis = mis }
         }
-        var best2Moves: List<ChessMove>? = null; var best2Score = Float.NEGATIVE_INFINITY
-        for ((m1, _) in scored1.sortedByDescending { it.second }.take(16)) {
+        var best2Moves: List<ChessMove>? = null; var best2Score = Float.NEGATIVE_INFINITY; var best2Mis = 99
+        for ((m1, _) in scored1.sortedByDescending { it.second }.take(18)) {
             val s1 = currentState.copy(); s1.applyMove(m1)
             for (m2 in s1.generateLegalMoves()) {
                 val s2 = s1.copy(); s2.applyMove(m2)
-                val sc = scoreBoard(s2.board, scores)
-                if (sc > best2Score) { best2Score = sc; best2Moves = listOf(m1, m2) }
+                val mis = occupancyColorMismatches(s2.board, snap)
+                val sc = scoreBoard(s2.board, scores) - mis * 6.0f
+                if (sc > best2Score) { best2Score = sc; best2Moves = listOf(m1, m2); best2Mis = mis }
             }
         }
-        if (best2Moves != null && best2Score > currentScore + 1.1f && best2Score >= best1Score + 0.45f) {
+        if (best2Moves != null && best2Mis <= 1 && best2Score >= best1Score - 0.1f) {
             val t = currentState.copy(); for (m in best2Moves) t.applyMove(m)
             if (t.whiteToMove == playingWhite && t.isLegalForStockfish()) return BoardUpdateResult.Moves(best2Moves)
         }
-        if (best1Move != null && best1Score > currentScore + 0.85f) {
+        if (best1Move != null && best1Mis <= 1 && best1Score > currentScore - 1.0f) {
             val t = currentState.copy(); t.applyMove(best1Move)
             if (t.whiteToMove == playingWhite && t.isLegalForStockfish()) return BoardUpdateResult.Moves(listOf(best1Move))
         }

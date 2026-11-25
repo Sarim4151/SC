@@ -64,6 +64,7 @@ class ChessOverlayService : Service() {
     private var tvDragHandle: TextView? = null
     private var tvBestMove: TextView? = null
     private var btnFlipSide: Button? = null
+    private var btnMiniFlipSide: Button? = null
 
     private lateinit var stockfish: StockfishEngine
     private val gameState = ChessGameState()
@@ -178,7 +179,7 @@ class ChessOverlayService : Service() {
             tvDragHandle = pill.findViewById(R.id.tvDragHandle)
             tvBestMove = pill.findViewById(R.id.tvBestMove)
             btnFlipSide = pill.findViewById(R.id.btnFlipSide)
-            btnFlipSide?.text = if (playingWhite) "W" else "B"
+            updateSideButtons()
 
             if (manualOnlyMode) {
                 tvDragHandle?.setTextColor(Color.parseColor("#38BDF8"))
@@ -201,11 +202,7 @@ class ChessOverlayService : Service() {
                 }
             }
             pill.findViewById<Button>(R.id.btnLockBoard).setOnClickListener { openCalibrationFrame() }
-            btnFlipSide?.setOnClickListener {
-                playingWhite = !playingWhite
-                btnFlipSide?.text = if (playingWhite) "W" else "B"
-                resetGameAndLearn()
-            }
+            btnFlipSide?.setOnClickListener { flipPlayerColor() }
             pill.findViewById<Button>(R.id.btnResetGame).setOnClickListener { resetGameAndLearn() }
             pill.findViewById<Button>(R.id.btnCloseOverlay).setOnClickListener { stopSelf() }
             windowManager.addView(pill, pillParams)
@@ -293,6 +290,9 @@ class ChessOverlayService : Service() {
             }
         }
 
+        btnMiniFlipSide = container.findViewById(R.id.btnMiniFlipSide)
+        btnMiniFlipSide?.setOnClickListener { flipPlayerColor() }
+        updateSideButtons()
         container.findViewById<Button>(R.id.btnMiniHide).setOnClickListener { hideMiniBoard() }
 
         windowManager.addView(container, params)
@@ -304,6 +304,75 @@ class ChessOverlayService : Service() {
         miniBoardContainer?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         miniBoardContainer = null
         miniBoardView = null
+        btnMiniFlipSide = null
+    }
+
+    private fun updateSideButtons() {
+        val label = if (playingWhite) "♔ W" else "♚ B"
+        val bg = if (playingWhite) Color.parseColor("#F8FAFC") else Color.parseColor("#1E293B")
+        val fg = if (playingWhite) Color.parseColor("#0F172A") else Color.parseColor("#F8FAFC")
+        for (btn in listOf(btnFlipSide, btnMiniFlipSide)) {
+            btn?.text = label
+            btn?.backgroundTintList = ColorStateList.valueOf(bg)
+            btn?.setTextColor(fg)
+        }
+    }
+
+    private fun flipPlayerColor() {
+        if (isBusy) return
+        playingWhite = !playingWhite
+        lastBestUci = null
+        updateSideButtons()
+        if (manualOnlyMode) {
+            serviceScope.launch {
+                withContext(Dispatchers.Main) {
+                    arrowView?.updateOverlay(lockedBoardRect, null, playingWhite)
+                    miniBoardView?.updateBoard(gameState, playingWhite, null)
+                }
+                if (gameState.whiteToMove == playingWhite) {
+                    analyzeCurrentPosition(null)
+                } else {
+                    withContext(Dispatchers.Main) { tvBestMove?.text = "OPP TURN" }
+                }
+            }
+            return
+        }
+        serviceScope.launch {
+            isBusy = true
+            try {
+                withContext(Dispatchers.Main) {
+                    arrowView?.updateOverlay(lockedBoardRect, null, playingWhite)
+                    miniBoardView?.updateBoard(gameState, playingWhite, null)
+                    tvBestMove?.text = if (playingWhite) "WHITE..." else "BLACK..."
+                }
+                // Wait for a fresh frame captured with the new playingWhite orientation
+                val countBefore = frameCounter
+                var waited = 0L
+                while (frameCounter == countBefore && waited < 300L) {
+                    delay(25L); waited += 25L
+                }
+                val snap = latestSnap
+                if (snap != null && recognizer.looksLikeStartingPosition(snap)) {
+                    gameState.reset()
+                    historyStack.clear()
+                    recognizer.learnFromStartingPosition(snap, applicationContext)
+                    if (playingWhite) analyzeCurrentPosition(snap)
+                    else withContext(Dispatchers.Main) { tvBestMove?.text = "OPP TURN" }
+                } else if (snap != null && recognizer.isTrained) {
+                    val directBoard = recognizer.recognizeFullBoard(snap, playingWhite)
+                    val testState = ChessGameState()
+                    testState.setFromRecognizedBoard(directBoard, playingWhite)
+                    if (testState.isLegalForStockfish()) {
+                        gameState.setFromRecognizedBoard(directBoard, playingWhite)
+                        analyzeCurrentPosition(snap)
+                    } else {
+                        withContext(Dispatchers.Main) { tvBestMove?.text = "TAP SCAN" }
+                    }
+                } else {
+                    withContext(Dispatchers.Main) { tvBestMove?.text = if (playingWhite) "YOU: W" else "YOU: B" }
+                }
+            } finally { isBusy = false }
+        }
     }
 
     private fun pushHistory() {
@@ -433,8 +502,22 @@ class ChessOverlayService : Service() {
             val fc = res.bestMove[0] - 'a'; val fr = '8' - res.bestMove[1]; val fromSq = fr * 8 + fc
             if (fromSq in 0..63 && !recognizer.isSquareOwnedBy(cleanSnap, fromSq, playingWhite)) {
                 val directBoard = recognizer.recognizeFullBoard(cleanSnap, playingWhite)
-                gameState.setFromRecognizedBoard(directBoard, playingWhite)
-                res = stockfish.findBestMove(gameState, moveTimeMs)
+                val test = ChessGameState()
+                test.setFromRecognizedBoard(directBoard, playingWhite)
+                if (test.isLegalForStockfish()) {
+                    gameState.setFromRecognizedBoard(directBoard, playingWhite)
+                    res = stockfish.findBestMove(gameState, moveTimeMs)
+                } else {
+                    res = null
+                }
+            }
+            // Final verification: never draw an arrow starting from an empty or opponent square
+            val finalMove = res?.bestMove
+            if (finalMove != null && finalMove.length >= 4) {
+                val fc2 = finalMove[0] - 'a'; val fr2 = '8' - finalMove[1]; val fromSq2 = fr2 * 8 + fc2
+                if (fromSq2 in 0..63 && !recognizer.isSquareOwnedBy(cleanSnap, fromSq2, playingWhite)) {
+                    res = null
+                }
             }
         }
 
@@ -447,7 +530,7 @@ class ChessOverlayService : Service() {
                 arrowView?.updateOverlay(rect, res.bestMove, playingWhite)
                 miniBoardView?.updateBoard(gameState, playingWhite, res.bestMove)
             } else {
-                tvBestMove?.text = "NO MOVE"
+                tvBestMove?.text = if (cleanSnap != null) "RESCAN" else "NO MOVE"
                 arrowView?.updateOverlay(rect, null, playingWhite)
                 miniBoardView?.updateBoard(gameState, playingWhite, null)
             }
