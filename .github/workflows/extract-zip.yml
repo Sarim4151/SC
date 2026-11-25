@@ -1,4 +1,4 @@
-name: Extract ZIP
+name: Extract ZIP to Repository Root
 
 on:
   workflow_dispatch:
