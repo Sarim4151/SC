@@ -19,28 +19,26 @@ class ArrowOverlayView(context: Context) : View(context) {
     private var playingWhite: Boolean = true
     private var showBoardOutline: Boolean = false
 
-    private val squareHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(95, 16, 185, 129)
-        style = Paint.Style.FILL
-    }
-
-    private val targetHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(125, 52, 211, 153)
-        style = Paint.Style.FILL
-    }
-
-    private val arrowLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(235, 16, 185, 129)
+    private val fromBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(220, 16, 185, 129)
         style = Paint.Style.STROKE
-        strokeWidth = 18f
+        strokeWidth = 7f
+    }
+    private val toBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(245, 52, 211, 153)
+        style = Paint.Style.STROKE
+        strokeWidth = 9f
+    }
+    private val arrowLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(215, 16, 185, 129)
+        style = Paint.Style.STROKE
+        strokeWidth = 14f
         strokeCap = Paint.Cap.ROUND
     }
-
     private val arrowHeadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(245, 16, 185, 129)
+        color = Color.argb(235, 16, 185, 129)
         style = Paint.Style.FILL
     }
-
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(130, 16, 185, 129)
         style = Paint.Style.STROKE
@@ -48,76 +46,48 @@ class ArrowOverlayView(context: Context) : View(context) {
     }
 
     fun updateOverlay(rect: Rect?, moveUci: String?, isWhite: Boolean, outline: Boolean = false) {
-        boardRect = rect
-        bestMoveUci = moveUci
-        playingWhite = isWhite
-        showBoardOutline = outline
+        boardRect = rect; bestMoveUci = moveUci; playingWhite = isWhite; showBoardOutline = outline
         postInvalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val rect = boardRect ?: return
-
-        if (showBoardOutline) {
-            canvas.drawRect(rect, outlinePaint)
-        }
-
+        if (showBoardOutline) canvas.drawRect(rect, outlinePaint)
         val uci = bestMoveUci ?: return
         if (uci.length < 4) return
 
-        val fromCol = uci[0] - 'a'
-        val fromRow = '8' - uci[1]
-        val toCol = uci[2] - 'a'
-        val toRow = '8' - uci[3]
-        if (fromCol !in 0..7 || fromRow !in 0..7 || toCol !in 0..7 || toRow !in 0..7) return
+        val fc = uci[0] - 'a'; val fr = '8' - uci[1]
+        val tc = uci[2] - 'a'; val tr = '8' - uci[3]
+        if (fc !in 0..7 || fr !in 0..7 || tc !in 0..7 || tr !in 0..7) return
 
-        val sFromCol = if (playingWhite) fromCol else 7 - fromCol
-        val sFromRow = if (playingWhite) fromRow else 7 - fromRow
-        val sToCol = if (playingWhite) toCol else 7 - toCol
-        val sToRow = if (playingWhite) toRow else 7 - toRow
+        val sfc = if (playingWhite) fc else 7 - fc
+        val sfr = if (playingWhite) fr else 7 - fr
+        val stc = if (playingWhite) tc else 7 - tc
+        val str = if (playingWhite) tr else 7 - tr
 
         val sqW = rect.width() / 8f
         val sqH = rect.height() / 8f
+        val pad = 4f
 
-        val fromRect = RectF(
-            rect.left + sFromCol * sqW,
-            rect.top + sFromRow * sqH,
-            rect.left + (sFromCol + 1) * sqW,
-            rect.top + (sFromRow + 1) * sqH
-        )
-        val toRect = RectF(
-            rect.left + sToCol * sqW,
-            rect.top + sToRow * sqH,
-            rect.left + (sToCol + 1) * sqW,
-            rect.top + (sToRow + 1) * sqH
-        )
+        val fromRect = RectF(rect.left + sfc * sqW + pad, rect.top + sfr * sqH + pad, rect.left + (sfc + 1) * sqW - pad, rect.top + (sfr + 1) * sqH - pad)
+        val toRect = RectF(rect.left + stc * sqW + pad, rect.top + str * sqH + pad, rect.left + (stc + 1) * sqW - pad, rect.top + (str + 1) * sqH - pad)
 
-        canvas.drawRect(fromRect, squareHighlightPaint)
-        canvas.drawRect(toRect, targetHighlightPaint)
+        canvas.drawRect(fromRect, fromBorderPaint)
+        canvas.drawRect(toRect, toBorderPaint)
 
-        val startX = fromRect.centerX()
-        val startY = fromRect.centerY()
-        val endX = toRect.centerX()
-        val endY = toRect.centerY()
+        val sx = fromRect.centerX(); val sy = fromRect.centerY()
+        val ex = toRect.centerX(); val ey = toRect.centerY()
+        val angle = atan2((ey - sy).toDouble(), (ex - sx).toDouble())
+        val headLen = (sqW * 0.40f).coerceIn(22f, 44f)
 
-        val angle = atan2((endY - startY).toDouble(), (endX - startX).toDouble())
-        val headLen = (sqW * 0.44f).coerceIn(24f, 50f)
-        val lineEndX = endX - (headLen * 0.65 * cos(angle)).toFloat()
-        val lineEndY = endY - (headLen * 0.65 * sin(angle)).toFloat()
-
-        arrowLinePaint.strokeWidth = (sqW * 0.18f).coerceIn(10f, 22f)
-        canvas.drawLine(startX, startY, lineEndX, lineEndY, arrowLinePaint)
-
-        val p1x = endX - (headLen * cos(angle - Math.PI / 6)).toFloat()
-        val p1y = endY - (headLen * sin(angle - Math.PI / 6)).toFloat()
-        val p2x = endX - (headLen * cos(angle + Math.PI / 6)).toFloat()
-        val p2y = endY - (headLen * sin(angle + Math.PI / 6)).toFloat()
+        arrowLinePaint.strokeWidth = (sqW * 0.14f).coerceIn(9f, 18f)
+        canvas.drawLine(sx, sy, ex - (headLen * 0.65 * cos(angle)).toFloat(), ey - (headLen * 0.65 * sin(angle)).toFloat(), arrowLinePaint)
 
         val path = Path().apply {
-            moveTo(endX, endY)
-            lineTo(p1x, p1y)
-            lineTo(p2x, p2y)
+            moveTo(ex, ey)
+            lineTo(ex - (headLen * cos(angle - Math.PI / 6)).toFloat(), ey - (headLen * sin(angle - Math.PI / 6)).toFloat())
+            lineTo(ex - (headLen * cos(angle + Math.PI / 6)).toFloat(), ey - (headLen * sin(angle + Math.PI / 6)).toFloat())
             close()
         }
         canvas.drawPath(path, arrowHeadPaint)

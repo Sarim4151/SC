@@ -48,9 +48,7 @@ class ChessGameState {
     private var halfMoveClock = 0
     private var fullMoveNumber = 1
 
-    init {
-        reset()
-    }
+    init { reset() }
 
     fun reset() {
         loadFromFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
@@ -60,13 +58,10 @@ class ChessGameState {
         val c = ChessGameState()
         board.copyInto(c.board)
         c.whiteToMove = whiteToMove
-        c.castleWK = castleWK
-        c.castleWQ = castleWQ
-        c.castleBK = castleBK
-        c.castleBQ = castleBQ
+        c.castleWK = castleWK; c.castleWQ = castleWQ
+        c.castleBK = castleBK; c.castleBQ = castleBQ
         c.epSquare = epSquare
-        c.halfMoveClock = halfMoveClock
-        c.fullMoveNumber = fullMoveNumber
+        c.halfMoveClock = halfMoveClock; c.fullMoveNumber = fullMoveNumber
         return c
     }
 
@@ -79,28 +74,16 @@ class ChessGameState {
         for (r in 0 until 8) {
             var c = 0
             for (ch in rows[r]) {
-                if (ch.isDigit()) {
-                    c += ch - '0'
-                } else {
-                    if (c in 0..7) board[r * 8 + c] = ch
-                    c++
-                }
+                if (ch.isDigit()) c += ch - '0'
+                else { if (c in 0..7) board[r * 8 + c] = ch; c++ }
             }
         }
         whiteToMove = parts.getOrNull(1) != "b"
         val castling = parts.getOrNull(2) ?: "-"
-        castleWK = 'K' in castling
-        castleWQ = 'Q' in castling
-        castleBK = 'k' in castling
-        castleBQ = 'q' in castling
+        castleWK = 'K' in castling; castleWQ = 'Q' in castling
+        castleBK = 'k' in castling; castleBQ = 'q' in castling
         val ep = parts.getOrNull(3) ?: "-"
-        epSquare = if (ep.length == 2 && ep != "-") {
-            val col = ep[0] - 'a'
-            val row = '8' - ep[1]
-            row * 8 + col
-        } else {
-            -1
-        }
+        epSquare = if (ep.length == 2 && ep != "-") ('8' - ep[1]) * 8 + (ep[0] - 'a') else -1
         halfMoveClock = parts.getOrNull(4)?.toIntOrNull() ?: 0
         fullMoveNumber = parts.getOrNull(5)?.toIntOrNull() ?: 1
     }
@@ -111,13 +94,9 @@ class ChessGameState {
             var empty = 0
             for (c in 0 until 8) {
                 val p = board[r * 8 + c]
-                if (p == '.') {
-                    empty++
-                } else {
-                    if (empty > 0) {
-                        sb.append(empty)
-                        empty = 0
-                    }
+                if (p == '.') empty++
+                else {
+                    if (empty > 0) { sb.append(empty); empty = 0 }
                     sb.append(p)
                 }
             }
@@ -126,19 +105,11 @@ class ChessGameState {
         }
         sb.append(if (whiteToMove) " w " else " b ")
         val castling = buildString {
-            if (castleWK) append('K')
-            if (castleWQ) append('Q')
-            if (castleBK) append('k')
-            if (castleBQ) append('q')
+            if (castleWK) append('K'); if (castleWQ) append('Q')
+            if (castleBK) append('k'); if (castleBQ) append('q')
         }.ifEmpty { "-" }
         sb.append(castling).append(' ')
-        if (epSquare in 0..63) {
-            val r = epSquare / 8
-            val c = epSquare % 8
-            sb.append('a' + c).append('8' - r)
-        } else {
-            sb.append('-')
-        }
+        if (epSquare in 0..63) sb.append('a' + (epSquare % 8)).append('8' - (epSquare / 8)) else sb.append('-')
         sb.append(' ').append(halfMoveClock).append(' ').append(fullMoveNumber)
         return sb.toString()
     }
@@ -163,9 +134,7 @@ class ChessGameState {
         }
     }
 
-    fun applyMove(move: ChessMove) {
-        applyMoveUnchecked(move)
-    }
+    fun applyMove(move: ChessMove) { applyMoveUnchecked(move) }
 
     private fun applyMoveUnchecked(move: ChessMove) {
         val fromIdx = move.fromRow * 8 + move.fromCol
@@ -176,9 +145,7 @@ class ChessGameState {
         board[fromIdx] = '.'
         board[toIdx] = if (move.promotion != null) {
             if (whiteToMove) move.promotion.uppercaseChar() else move.promotion.lowercaseChar()
-        } else {
-            piece
-        }
+        } else piece
 
         if (move.isEnPassant) board[move.fromRow * 8 + move.toCol] = '.'
         if (move.isCastleKingSide) {
@@ -199,9 +166,7 @@ class ChessGameState {
 
         epSquare = if ((piece == 'P' || piece == 'p') && abs(move.toRow - move.fromRow) == 2) {
             ((move.fromRow + move.toRow) / 2) * 8 + move.fromCol
-        } else {
-            -1
-        }
+        } else -1
 
         if (piece == 'P' || piece == 'p' || captured != '.') halfMoveClock = 0 else halfMoveClock++
         if (!whiteToMove) fullMoveNumber++
@@ -241,28 +206,20 @@ class ChessGameState {
         }
         val rookChar = if (byWhite) 'R' else 'r'
         val queenChar = if (byWhite) 'Q' else 'q'
-        val ortho = arrayOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
-        for ((dr, dc) in ortho) {
+        for ((dr, dc) in arrayOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)) {
             var nr = row + dr; var nc = col + dc
             while (nr in 0..7 && nc in 0..7) {
                 val p = board[nr * 8 + nc]
-                if (p != '.') {
-                    if (p == rookChar || p == queenChar) return true
-                    break
-                }
+                if (p != '.') { if (p == rookChar || p == queenChar) return true; break }
                 nr += dr; nc += dc
             }
         }
         val bishopChar = if (byWhite) 'B' else 'b'
-        val diag = arrayOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)
-        for ((dr, dc) in diag) {
+        for ((dr, dc) in arrayOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)) {
             var nr = row + dr; var nc = col + dc
             while (nr in 0..7 && nc in 0..7) {
                 val p = board[nr * 8 + nc]
-                if (p != '.') {
-                    if (p == bishopChar || p == queenChar) return true
-                    break
-                }
+                if (p != '.') { if (p == bishopChar || p == queenChar) return true; break }
                 nr += dr; nc += dc
             }
         }
@@ -280,11 +237,7 @@ class ChessGameState {
                     'N' -> genKnightMoves(r, c, white, moves)
                     'B' -> genSliderMoves(r, c, white, arrayOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1), moves)
                     'R' -> genSliderMoves(r, c, white, arrayOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1), moves)
-                    'Q' -> genSliderMoves(
-                        r, c, white,
-                        arrayOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1, -1 to 0, 1 to 0, 0 to -1, 0 to 1),
-                        moves
-                    )
+                    'Q' -> genSliderMoves(r, c, white, arrayOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1, -1 to 0, 1 to 0, 0 to -1, 0 to 1), moves)
                     'K' -> genKingMoves(r, c, white, moves)
                 }
             }
@@ -298,16 +251,12 @@ class ChessGameState {
         val promoRow = if (white) 0 else 7
         val nr = r + dir
         if (nr !in 0..7) return
-
         if (board[nr * 8 + c] == '.') {
-            if (nr == promoRow) {
-                out.add(ChessMove(r, c, nr, c, promotion = 'q'))
-            } else {
+            if (nr == promoRow) out.add(ChessMove(r, c, nr, c, promotion = 'q'))
+            else {
                 out.add(ChessMove(r, c, nr, c))
                 val nr2 = r + dir * 2
-                if (r == startRow && board[nr2 * 8 + c] == '.') {
-                    out.add(ChessMove(r, c, nr2, c))
-                }
+                if (r == startRow && board[nr2 * 8 + c] == '.') out.add(ChessMove(r, c, nr2, c))
             }
         }
         for (dc in intArrayOf(-1, 1)) {
@@ -315,11 +264,8 @@ class ChessGameState {
             if (nc !in 0..7) continue
             val targetIdx = nr * 8 + nc
             if (isEnemyPiece(board[targetIdx], white)) {
-                if (nr == promoRow) {
-                    out.add(ChessMove(r, c, nr, nc, promotion = 'q'))
-                } else {
-                    out.add(ChessMove(r, c, nr, nc))
-                }
+                if (nr == promoRow) out.add(ChessMove(r, c, nr, nc, promotion = 'q'))
+                else out.add(ChessMove(r, c, nr, nc))
             } else if (targetIdx == epSquare) {
                 out.add(ChessMove(r, c, nr, nc, isEnPassant = true))
             }
@@ -327,30 +273,19 @@ class ChessGameState {
     }
 
     private fun genKnightMoves(r: Int, c: Int, white: Boolean, out: MutableList<ChessMove>) {
-        val offsets = arrayOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1)
-        for ((dr, dc) in offsets) {
+        for ((dr, dc) in arrayOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1)) {
             val nr = r + dr; val nc = c + dc
-            if (nr in 0..7 && nc in 0..7 && !isOwnPiece(board[nr * 8 + nc], white)) {
-                out.add(ChessMove(r, c, nr, nc))
-            }
+            if (nr in 0..7 && nc in 0..7 && !isOwnPiece(board[nr * 8 + nc], white)) out.add(ChessMove(r, c, nr, nc))
         }
     }
 
-    private fun genSliderMoves(
-        r: Int, c: Int, white: Boolean,
-        dirs: Array<Pair<Int, Int>>,
-        out: MutableList<ChessMove>
-    ) {
+    private fun genSliderMoves(r: Int, c: Int, white: Boolean, dirs: Array<Pair<Int, Int>>, out: MutableList<ChessMove>) {
         for ((dr, dc) in dirs) {
             var nr = r + dr; var nc = c + dc
             while (nr in 0..7 && nc in 0..7) {
                 val p = board[nr * 8 + nc]
-                if (p == '.') {
-                    out.add(ChessMove(r, c, nr, nc))
-                } else {
-                    if (isEnemyPiece(p, white)) out.add(ChessMove(r, c, nr, nc))
-                    break
-                }
+                if (p == '.') out.add(ChessMove(r, c, nr, nc))
+                else { if (isEnemyPiece(p, white)) out.add(ChessMove(r, c, nr, nc)); break }
                 nr += dr; nc += dc
             }
         }
@@ -360,25 +295,16 @@ class ChessGameState {
         for (dr in -1..1) for (dc in -1..1) {
             if (dr == 0 && dc == 0) continue
             val nr = r + dr; val nc = c + dc
-            if (nr in 0..7 && nc in 0..7 && !isOwnPiece(board[nr * 8 + nc], white)) {
-                out.add(ChessMove(r, c, nr, nc))
-            }
+            if (nr in 0..7 && nc in 0..7 && !isOwnPiece(board[nr * 8 + nc], white)) out.add(ChessMove(r, c, nr, nc))
         }
         val homeRow = if (white) 7 else 0
         if (r == homeRow && c == 4 && !isSquareAttacked(homeRow, 4, !white)) {
-            val canKS = if (white) castleWK else castleBK
-            if (canKS && board[homeRow * 8 + 5] == '.' && board[homeRow * 8 + 6] == '.' &&
+            if ((if (white) castleWK else castleBK) && board[homeRow * 8 + 5] == '.' && board[homeRow * 8 + 6] == '.' &&
                 !isSquareAttacked(homeRow, 5, !white) && !isSquareAttacked(homeRow, 6, !white)
-            ) {
-                out.add(ChessMove(homeRow, 4, homeRow, 6, isCastleKingSide = true))
-            }
-            val canQS = if (white) castleWQ else castleBQ
-            if (canQS && board[homeRow * 8 + 1] == '.' && board[homeRow * 8 + 2] == '.' &&
-                board[homeRow * 8 + 3] == '.' &&
-                !isSquareAttacked(homeRow, 3, !white) && !isSquareAttacked(homeRow, 2, !white)
-            ) {
-                out.add(ChessMove(homeRow, 4, homeRow, 2, isCastleQueenSide = true))
-            }
+            ) out.add(ChessMove(homeRow, 4, homeRow, 6, isCastleKingSide = true))
+            if ((if (white) castleWQ else castleBQ) && board[homeRow * 8 + 1] == '.' && board[homeRow * 8 + 2] == '.' &&
+                board[homeRow * 8 + 3] == '.' && !isSquareAttacked(homeRow, 3, !white) && !isSquareAttacked(homeRow, 2, !white)
+            ) out.add(ChessMove(homeRow, 4, homeRow, 2, isCastleQueenSide = true))
         }
     }
 }

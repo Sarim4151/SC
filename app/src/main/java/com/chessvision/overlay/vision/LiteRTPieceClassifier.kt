@@ -3,7 +3,6 @@ package com.chessvision.overlay.vision
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.util.Log
 import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -16,15 +15,12 @@ class LiteRTPieceClassifier(private val context: Context) {
     private var interpreter: Interpreter? = null
     private val labels = charArrayOf('.', 'P', 'N', 'B', 'R', 'Q', 'K', 'p', 'n', 'b', 'r', 'q', 'k')
 
-    val isAvailable: Boolean
-        get() = interpreter != null
+    val isAvailable: Boolean get() = interpreter != null
 
     init {
         try {
-            val buffer = loadModelFile(MODEL_FILE)
-            val options = Interpreter.Options().apply { numThreads = 4 }
-            interpreter = Interpreter(buffer, options)
-            Log.i(TAG, "Loaded optional LiteRT piece classifier: $MODEL_FILE")
+            val buffer = loadModelFile("chess_pieces.tflite")
+            interpreter = Interpreter(buffer, Interpreter.Options().apply { numThreads = 4 })
         } catch (_: Exception) {
             interpreter = null
         }
@@ -32,29 +28,20 @@ class LiteRTPieceClassifier(private val context: Context) {
 
     fun classifyBoard(bitmap: Bitmap, boardRect: Rect, playingWhite: Boolean): CharArray? {
         val interp = interpreter ?: return null
-        val inputBuffer = ByteBuffer.allocateDirect(4 * 64 * INPUT_SIZE * INPUT_SIZE * 3)
-            .order(ByteOrder.nativeOrder())
-
+        val inputBuffer = ByteBuffer.allocateDirect(4 * 64 * 64 * 64 * 3).order(ByteOrder.nativeOrder())
         val sqW = boardRect.width() / 8f
         val sqH = boardRect.height() / 8f
-        val pixels = IntArray(INPUT_SIZE * INPUT_SIZE)
-
-        for (boardRow in 0 until 8) {
-            for (boardCol in 0 until 8) {
-                val screenRow = if (playingWhite) boardRow else 7 - boardRow
-                val screenCol = if (playingWhite) boardCol else 7 - boardCol
-
-                val left = (boardRect.left + screenCol * sqW).toInt().coerceIn(0, bitmap.width - 2)
-                val top = (boardRect.top + screenRow * sqH).toInt().coerceIn(0, bitmap.height - 2)
-                val w = sqW.toInt().coerceIn(1, bitmap.width - left)
-                val h = sqH.toInt().coerceIn(1, bitmap.height - top)
-
-                val crop = Bitmap.createBitmap(bitmap, left, top, w, h)
-                val resized = Bitmap.createScaledBitmap(crop, INPUT_SIZE, INPUT_SIZE, true)
-                resized.getPixels(pixels, 0, INPUT_SIZE, 0, 0, INPUT_SIZE, INPUT_SIZE)
-                crop.recycle()
-                resized.recycle()
-
+        val pixels = IntArray(64 * 64)
+        for (r in 0 until 8) {
+            for (c in 0 until 8) {
+                val sr = if (playingWhite) r else 7 - r
+                val sc = if (playingWhite) c else 7 - c
+                val left = (boardRect.left + sc * sqW).toInt().coerceIn(0, bitmap.width - 2)
+                val top = (boardRect.top + sr * sqH).toInt().coerceIn(0, bitmap.height - 2)
+                val crop = Bitmap.createBitmap(bitmap, left, top, sqW.toInt().coerceIn(1, bitmap.width - left), sqH.toInt().coerceIn(1, bitmap.height - top))
+                val resized = Bitmap.createScaledBitmap(crop, 64, 64, true)
+                resized.getPixels(pixels, 0, 64, 0, 0, 64, 64)
+                crop.recycle(); resized.recycle()
                 for (p in pixels) {
                     inputBuffer.putFloat(((p shr 16) and 0xFF) / 255f)
                     inputBuffer.putFloat(((p shr 8) and 0xFF) / 255f)
@@ -62,41 +49,21 @@ class LiteRTPieceClassifier(private val context: Context) {
                 }
             }
         }
-
         val output = Array(64) { FloatArray(13) }
         interp.run(inputBuffer, output)
-
-        val result = CharArray(64)
-        for (i in 0 until 64) {
-            var bestIdx = 0
-            var bestVal = output[i][0]
-            for (c in 1 until 13) {
-                if (output[i][c] > bestVal) {
-                    bestVal = output[i][c]
-                    bestIdx = c
-                }
-            }
-            result[i] = labels[bestIdx]
+        return CharArray(64) { i ->
+            var best = 0
+            for (k in 1 until 13) if (output[i][k] > output[i][best]) best = k
+            labels[best]
         }
-        return result
     }
 
-    fun close() {
-        interpreter?.close()
-        interpreter = null
-    }
+    fun close() { interpreter?.close(); interpreter = null }
 
-    private fun loadModelFile(assetName: String): MappedByteBuffer {
-        val afd = context.assets.openFd(assetName)
+    private fun loadModelFile(name: String): MappedByteBuffer {
+        val afd = context.assets.openFd(name)
         FileInputStream(afd.fileDescriptor).use { fis ->
-            val channel = fis.channel
-            return channel.map(FileChannel.MapMode.READ_ONLY, afd.startOffset, afd.declaredLength)
+            return fis.channel.map(FileChannel.MapMode.READ_ONLY, afd.startOffset, afd.declaredLength)
         }
-    }
-
-    companion object {
-        private const val TAG = "LiteRTPieceClassifier"
-        private const val MODEL_FILE = "chess_pieces.tflite"
-        private const val INPUT_SIZE = 64
     }
 }

@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -17,10 +18,16 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.chessvision.overlay.engine.StockfishEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var tvStatus: TextView
+    private lateinit var tvEngineDiag: TextView
     private lateinit var rgSide: RadioGroup
     private lateinit var rgSpeed: RadioGroup
 
@@ -57,8 +64,11 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         tvStatus = findViewById(R.id.tvStatus)
+        tvEngineDiag = findViewById(R.id.tvEngineDiag)
         rgSide = findViewById(R.id.rgSide)
         rgSpeed = findViewById(R.id.rgSpeed)
+
+        runEngineSelfTest()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
@@ -95,6 +105,25 @@ class MainActivity : AppCompatActivity() {
             }
             startService(stopIntent)
             tvStatus.text = "Status: Stopped"
+        }
+    }
+
+    private fun runEngineSelfTest() {
+        CoroutineScope(Dispatchers.IO).launch {
+            val probe = StockfishEngine(applicationContext)
+            probe.start(threads = 1, hashMb = 16)
+            val fallback = probe.usingFallback
+            val info = probe.diagnosticMessage
+            probe.stop()
+            withContext(Dispatchers.Main) {
+                if (!fallback) {
+                    tvEngineDiag.setTextColor(Color.parseColor("#10B981"))
+                    tvEngineDiag.text = "Engine: Stockfish READY ($info)"
+                } else {
+                    tvEngineDiag.setTextColor(Color.parseColor("#FBBF24"))
+                    tvEngineDiag.text = "Engine: Fallback AI ($info)"
+                }
+            }
         }
     }
 

@@ -1,9 +1,5 @@
 package com.chessvision.overlay.engine
 
-/**
- * Pure-Kotlin iterative-deepening Alpha-Beta chess engine with Piece-Square Tables & MVV-LVA.
- * Serves as an instant, zero-dependency fallback if native Stockfish cannot run on a device.
- */
 object FastChessEngine {
 
     private val pawnPst = intArrayOf(
@@ -81,25 +77,14 @@ object FastChessEngine {
         return EngineResult(bestMove.toUci(), evalText, "AI")
     }
 
-    private fun negamax(
-        state: ChessGameState,
-        depth: Int,
-        alphaIn: Int,
-        beta: Int,
-        deadline: Long
-    ): Int {
-        if (depth == 0 || System.currentTimeMillis() >= deadline) {
-            return evaluate(state)
-        }
+    private fun negamax(state: ChessGameState, depth: Int, alphaIn: Int, beta: Int, deadline: Long): Int {
+        if (depth == 0 || System.currentTimeMillis() >= deadline) return evaluate(state)
         val moves = state.generateLegalMoves()
-        if (moves.isEmpty()) {
-            return if (state.isCurrentKingInCheck()) -90000 - depth else 0
-        }
+        if (moves.isEmpty()) return if (state.isCurrentKingInCheck()) -90000 - depth else 0
 
         var alpha = alphaIn
         var best = Int.MIN_VALUE / 2
-        val ordered = orderMoves(state, moves, null)
-        for (m in ordered) {
+        for (m in orderMoves(state, moves, null)) {
             val next = state.copy()
             next.applyMove(m)
             val score = -negamax(next, depth - 1, -beta, -alpha, deadline)
@@ -110,18 +95,12 @@ object FastChessEngine {
         return best
     }
 
-    private fun orderMoves(
-        state: ChessGameState,
-        moves: List<ChessMove>,
-        pvMove: ChessMove?
-    ): List<ChessMove> {
+    private fun orderMoves(state: ChessGameState, moves: List<ChessMove>, pvMove: ChessMove?): List<ChessMove> {
         return moves.sortedByDescending { m ->
             var s = 0
             if (pvMove != null && m == pvMove) s += 10000
             val victim = state.board[m.toRow * 8 + m.toCol]
-            if (victim != '.') {
-                s += 10 * pieceValue(victim) - pieceValue(state.board[m.fromRow * 8 + m.fromCol])
-            }
+            if (victim != '.') s += 10 * pieceValue(victim) - pieceValue(state.board[m.fromRow * 8 + m.fromCol])
             if (m.promotion != null) s += 800
             s
         }

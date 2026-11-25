@@ -19,11 +19,6 @@ data class EngineResult(
     val engineTag: String = "SF"
 )
 
-/**
- * Manages the native Stockfish UCI binary (libstockfish.so) with strict readiness verification,
- * timeout guards, and automatic fallback to the built-in Kotlin FastChessEngine so the overlay
- * NEVER hangs on THINK... on any Android device.
- */
 class StockfishEngine(private val context: Context) {
 
     private var process: Process? = null
@@ -38,17 +33,24 @@ class StockfishEngine(private val context: Context) {
     var usingFallback = false
         private set
 
+    @Volatile
+    var diagnosticMessage = "not tested"
+        private set
+
     suspend fun start(threads: Int = 2, hashMb: Int = 64): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (isReady && process?.isAlive == true) return@withLock true
-            val ok = withTimeoutOrNull(4000L) {
+            val ok = withTimeoutOrNull(4500L) {
                 startNativeStockfish(threads, hashMb)
-            } ?: false
+            } ?: run {
+                diagnosticMessage = "timeout waiting for Stockfish"
+                false
+            }
 
             if (!ok) {
                 stopInternal()
                 usingFallback = true
-                Log.w(TAG, "Native Stockfish unavailable; switching to built-in Kotlin engine.")
+                Log.w(TAG, "Stockfish unavailable ($diagnosticMessage); using fallback engine.")
             } else {
                 usingFallback = false
             }
@@ -61,7 +63,7 @@ class StockfishEngine(private val context: Context) {
             val libDir = context.applicationInfo.nativeLibraryDir
             val binary = File(libDir, "libstockfish.so")
             if (!binary.exists()) {
-                Log.e(TAG, "Stockfish binary missing at ${binary.absolutePath}")
+                diagnosticMessage = "libstockfish.so not found in $libDir"
                 return false
             }
             binary.setExecutable(true, false)
@@ -77,21 +79,26 @@ class StockfishEngine(private val context: Context) {
             writer = BufferedWriter(OutputStreamWriter(proc.outputStream))
 
             sendRaw("uci")
-            if (!waitForToken("uciok")) {
-                Log.e(TAG, "Stockfish exited before uciok")
+            val (uciOk, uciLog) = waitForToken("uciok")
+            if (!uciOk) {
+                val exitCode = try { proc.exitValue() } catch (_: Exception) { -999 }
+                diagnosticMessage = "exit=$exitCode: ${uciLog.take(120)}"
                 return false
             }
             sendRaw("setoption name Threads value $threads")
             sendRaw("setoption name Hash value $hashMb")
             sendRaw("isready")
-            if (!waitForToken("readyok")) {
-                Log.e(TAG, "Stockfish exited before readyok")
+            val (readyOk, readyLog) = waitForToken("readyok")
+            if (!readyOk) {
+                diagnosticMessage = "not ready: ${readyLog.take(120)}"
                 return false
             }
             isReady = true
-            Log.i(TAG, "Native Stockfish ready (threads=$threads, hash=${hashMb}MB)")
+            val idLine = uciLog.lines().firstOrNull { it.startsWith("id name ") }?.removePrefix("id name ") ?: "ARM64"
+            diagnosticMessage = idLine
             true
         } catch (e: Exception) {
+            diagnosticMessage = "${e.javaClass.simpleName}: ${e.message}"
             Log.e(TAG, "Failed to start native Stockfish", e)
             isReady = false
             false
@@ -108,11 +115,7 @@ class StockfishEngine(private val context: Context) {
                 val nativeResult = withTimeoutOrNull(moveTimeMs + 2500L) {
                     queryNativeStockfish(fen, moveTimeMs)
                 }
-                if (nativeResult != null) {
-                    return@withLock nativeResult
-                }
-                // If native Stockfish timed out or crashed mid-game, fall back gracefully
-                Log.w(TAG, "Stockfish query failed/timed out; using built-in fallback engine")
+                if (nativeResult != null) return@withLock nativeResult
                 stopInternal()
                 usingFallback = true
             }
@@ -156,12 +159,8 @@ class StockfishEngine(private val context: Context) {
             isReady = false
             writer?.write("quit\n")
             writer?.flush()
-        } catch (_: Exception) {
-        }
-        try {
-            process?.destroy()
-        } catch (_: Exception) {
-        }
+        } catch (_: Exception) {}
+        try { process?.destroy() } catch (_: Exception) {}
         process = null
         reader = null
         writer = null
@@ -173,10 +172,14 @@ class StockfishEngine(private val context: Context) {
         writer?.flush()
     }
 
-    private fun waitForToken(token: String): Boolean {
+    private fun waitForToken(token: String): Pair<Boolean, String> {
+        val sb = StringBuilder()
         while (true) {
-            val line = reader?.readLine() ?: return false
-            if (line.trim() == token) return true
+            val line = reader?.readLine() ?: return false to sb.toString().trim()
+            if (sb.length < 300) {
+                sb.append(line).append('\n')
+            }
+            if (line.trim() == token) return true to sb.toString().trim()
         }
     }
 

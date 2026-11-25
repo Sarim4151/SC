@@ -28,7 +28,6 @@ object BoardDetector {
         for (size in candidateSizes) {
             if (size >= sh) continue
             val left = (sw - size) / 2
-            val stepY = 4
             var y = (sh * 0.08f).toInt()
             val maxY = (sh - size - sh * 0.05f).toInt()
             while (y <= maxY) {
@@ -42,10 +41,9 @@ object BoardDetector {
                         ((y + size) * scale).toInt().coerceIn(1, h)
                     )
                 }
-                y += stepY
+                y += 4
             }
         }
-
         return if (bestScore > 12f) bestRect else null
     }
 
@@ -53,20 +51,14 @@ object BoardDetector {
         val sq = size / 8f
         var borderContrast = 0f
         var count = 0
-
         for (i in 1..7) {
             val gx = (left + i * sq).toInt()
             val gy = (top + i * sq).toInt()
             for (k in 0 until 8) {
                 val sampleY = (top + (k + 0.5f) * sq).toInt()
-                val l1 = luma(pixels[sampleY * sw + max(0, gx - 2)])
-                val l2 = luma(pixels[sampleY * sw + min(sw - 1, gx + 2)])
-                borderContrast += abs(l1 - l2)
-
+                borderContrast += abs(luma(pixels[sampleY * sw + max(0, gx - 2)]) - luma(pixels[sampleY * sw + min(sw - 1, gx + 2)]))
                 val sampleX = (left + (k + 0.5f) * sq).toInt()
-                val t1 = luma(pixels[max(0, gy - 2) * sw + sampleX])
-                val t2 = luma(pixels[(gy + 2) * sw + sampleX])
-                borderContrast += abs(t1 - t2)
+                borderContrast += abs(luma(pixels[max(0, gy - 2) * sw + sampleX]) - luma(pixels[(gy + 2) * sw + sampleX]))
                 count += 2
             }
         }
@@ -74,9 +66,6 @@ object BoardDetector {
     }
 
     private fun luma(argb: Int): Float {
-        val r = (argb shr 16) and 0xFF
-        val g = (argb shr 8) and 0xFF
-        val b = argb and 0xFF
-        return 0.299f * r + 0.587f * g + 0.114f * b
+        return 0.299f * ((argb shr 16) and 0xFF) + 0.587f * ((argb shr 8) and 0xFF) + 0.114f * (argb and 0xFF)
     }
 }

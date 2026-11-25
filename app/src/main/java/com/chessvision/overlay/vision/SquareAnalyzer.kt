@@ -2,13 +2,10 @@ package com.chessvision.overlay.vision
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import com.chessvision.overlay.engine.ChessGameState
 import com.chessvision.overlay.engine.ChessMove
 import kotlin.math.abs
 
-/**
- * Ultra-fast (<3 ms) 64-square signature extractor & legal move-delta matcher.
- * Tuned for both bright and dark/low-contrast chess themes.
- */
 class SquareAnalyzer {
 
     private var baseline: FloatArray? = null
@@ -16,78 +13,137 @@ class SquareAnalyzer {
     private var stableFrames = 0
 
     fun resetBaseline(bitmap: Bitmap, boardRect: Rect, playingWhite: Boolean) {
-        baseline = extractSignatures(bitmap, boardRect, playingWhite)
-        lastFrame = baseline?.copyOf()
+        val sig = extractSignatures(bitmap, boardRect, playingWhite)
+        baseline = sig
+        lastFrame = sig.copyOf()
+        stableFrames = 0
+    }
+
+    fun syncBaselineToLastFrame() {
+        val lf = lastFrame ?: return
+        baseline = lf.copyOf()
+        stableFrames = 0
+    }
+
+    fun clear() {
+        baseline = null
+        lastFrame = null
         stableFrames = 0
     }
 
     fun hasBaseline(): Boolean = baseline != null
 
-    fun detectMove(
-        bitmap: Bitmap,
+    fun detectMoves(
+        bitmap: Bitmap?,
         boardRect: Rect,
         playingWhite: Boolean,
-        legalMoves: List<ChessMove>
-    ): ChessMove? {
-        val current = extractSignatures(bitmap, boardRect, playingWhite)
-        val base = baseline
-        if (base == null) {
-            baseline = current
-            lastFrame = current.copyOf()
-            return null
-        }
-
-        val prev = lastFrame
-        lastFrame = current
-        if (prev != null) {
-            val frameMotion = maxSquareDiff(prev, current)
-            if (frameMotion > STABILITY_THRESHOLD) {
+        state: ChessGameState
+    ): List<ChessMove> {
+        val current: FloatArray
+        if (bitmap != null) {
+            current = extractSignatures(bitmap, boardRect, playingWhite)
+            val prev = lastFrame
+            lastFrame = current
+            if (baseline == null) {
+                baseline = current.copyOf()
                 stableFrames = 0
-                return null
+                return emptyList()
             }
+            if (prev != null && maxSquareDiff(prev, current) > STABILITY_THRESHOLD) {
+                stableFrames = 0
+                return emptyList()
+            }
+            stableFrames++
+        } else {
+            current = lastFrame ?: return emptyList()
+            if (baseline == null) {
+                baseline = current.copyOf()
+                return emptyList()
+            }
+            stableFrames++
         }
-        stableFrames++
-        if (stableFrames < 2) return null
 
+        if (stableFrames < 2) return emptyList()
+
+        val base = baseline ?: return emptyList()
         val diffs = FloatArray(64)
         var maxDiff = 0f
+        var changedCount = 0
         for (sq in 0 until 64) {
             val d = squareDiff(base, current, sq)
             diffs[sq] = d
             if (d > maxDiff) maxDiff = d
+            if (d >= SQUARE_CHANGED_THRESHOLD) changedCount++
         }
 
-        if (maxDiff < MOVE_CHANGE_THRESHOLD) return null
+        if (maxDiff < MOVE_CHANGE_THRESHOLD) return emptyList()
 
-        var bestMove: ChessMove? = null
-        var bestScore = Float.NEGATIVE_INFINITY
         val totalDiff = diffs.sum()
+        val legal1 = state.generateLegalMoves()
 
-        for (move in legalMoves) {
-            val affected = move.affectedSquares()
-            var affectedSum = 0f
-            var minAffected = Float.MAX_VALUE
-            for (sq in affected) {
-                val d = diffs[sq]
-                affectedSum += d
-                if (d < minAffected) minAffected = d
-            }
-            if (minAffected < MIN_AFFECTED_SQUARE_THRESHOLD) continue
-
-            val unaffectedSum = totalDiff - affectedSum
-            val score = (affectedSum / affected.size) * 2.2f - (unaffectedSum / (64 - affected.size))
-            if (score > bestScore) {
-                bestScore = score
-                bestMove = move
+        var best1Move: ChessMove? = null
+        var best1Score = Float.NEGATIVE_INFINITY
+        for (m in legal1) {
+            val s = scoreSquares(diffs, totalDiff, m.affectedSquares())
+            if (s > best1Score) {
+                best1Score = s
+                best1Move = m
             }
         }
 
-        if (bestMove != null && bestScore > MIN_MATCH_SCORE) {
+        var best2Moves: List<ChessMove>? = null
+        var best2Score = Float.NEGATIVE_INFINITY
+        if (changedCount >= 3) {
+            val topFirst = legal1
+                .map { m -> m to m.affectedSquares().sumOf { diffs[it].toDouble() }.toFloat() }
+                .filter { it.second >= SQUARE_CHANGED_THRESHOLD * 1.4f }
+                .sortedByDescending { it.second }
+                .take(8)
+
+            for ((m1, _) in topFirst) {
+                val nextState = state.copy()
+                nextState.applyMove(m1)
+                val legal2 = nextState.generateLegalMoves()
+                val aff1 = m1.affectedSquares()
+                for (m2 in legal2) {
+                    val combined = HashSet<Int>(aff1.size + 4)
+                    combined.addAll(aff1)
+                    combined.addAll(m2.affectedSquares())
+                    val s = scoreSquares(diffs, totalDiff, combined)
+                    if (s > best2Score) {
+                        best2Score = s
+                        best2Moves = listOf(m1, m2)
+                    }
+                }
+            }
+        }
+
+        if (best2Moves != null && best2Score > best1Score + 2.5f && best2Score > MIN_MATCH_SCORE) {
             baseline = current.copyOf()
             stableFrames = 0
-            return bestMove
+            return best2Moves
         }
-        return null
+
+        if (best1Move != null && best1Score > MIN_MATCH_SCORE) {
+            baseline = current.copyOf()
+            stableFrames = 0
+            return listOf(best1Move)
+        }
+
+        return emptyList()
+    }
+
+    private fun scoreSquares(diffs: FloatArray, totalDiff: Float, affected: Set<Int>): Float {
+        var affectedSum = 0f
+        var minAffected = Float.MAX_VALUE
+        for (sq in affected) {
+            val d = diffs[sq]
+            affectedSum += d
+            if (d < minAffected) minAffected = d
+        }
+        if (minAffected < MIN_AFFECTED_SQUARE_THRESHOLD) return Float.NEGATIVE_INFINITY
+        val unaffectedAvg = (totalDiff - affectedSum) / (64 - affected.size).coerceAtLeast(1)
+        return (affectedSum / affected.size) * 2.2f - unaffectedAvg * 1.5f
     }
 
     private fun extractSignatures(bitmap: Bitmap, rect: Rect, playingWhite: Boolean): FloatArray {
@@ -101,15 +157,12 @@ class SquareAnalyzer {
             for (boardCol in 0 until 8) {
                 val screenRow = if (playingWhite) boardRow else 7 - boardRow
                 val screenCol = if (playingWhite) boardCol else 7 - boardCol
-
                 val baseIdx = (boardRow * 8 + boardCol) * 27
                 var k = 0
                 for (sy in 0..2) {
-                    val fy = 0.25f + sy * 0.25f
-                    val py = (rect.top + (screenRow + fy) * sqH).toInt().coerceIn(0, bh - 1)
+                    val py = (rect.top + (screenRow + 0.28f + sy * 0.22f) * sqH).toInt().coerceIn(0, bh - 1)
                     for (sx in 0..2) {
-                        val fx = 0.25f + sx * 0.25f
-                        val px = (rect.left + (screenCol + fx) * sqW).toInt().coerceIn(0, bw - 1)
+                        val px = (rect.left + (screenCol + 0.28f + sx * 0.22f) * sqW).toInt().coerceIn(0, bw - 1)
                         val c = bitmap.getPixel(px, py)
                         sig[baseIdx + k++] = ((c shr 16) and 0xFF).toFloat()
                         sig[baseIdx + k++] = ((c shr 8) and 0xFF).toFloat()
@@ -140,6 +193,7 @@ class SquareAnalyzer {
     companion object {
         private const val STABILITY_THRESHOLD = 9.0f
         private const val MOVE_CHANGE_THRESHOLD = 11.0f
+        private const val SQUARE_CHANGED_THRESHOLD = 8.5f
         private const val MIN_AFFECTED_SQUARE_THRESHOLD = 6.0f
         private const val MIN_MATCH_SCORE = 8.0f
     }
