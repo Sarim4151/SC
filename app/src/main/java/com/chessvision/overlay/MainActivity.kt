@@ -37,16 +37,21 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { }
 
+    private fun selectedSideAndTime(): Pair<Boolean, Long> {
+        val playingWhite = rgSide.checkedRadioButtonId == R.id.rbWhite
+        val moveTimeMs = when (rgSpeed.checkedRadioButtonId) {
+            R.id.rbUltraFast -> 100L
+            R.id.rbStrong -> 400L
+            else -> 200L
+        }
+        return playingWhite to moveTimeMs
+    }
+
     private val mediaProjectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            val playingWhite = rgSide.checkedRadioButtonId == R.id.rbWhite
-            val moveTimeMs = when (rgSpeed.checkedRadioButtonId) {
-                R.id.rbUltraFast -> 100L
-                R.id.rbStrong -> 400L
-                else -> 200L
-            }
+            val (playingWhite, moveTimeMs) = selectedSideAndTime()
             val serviceIntent = Intent(this, ChessOverlayService::class.java).apply {
                 action = ChessOverlayService.ACTION_START
                 putExtra(ChessOverlayService.EXTRA_RESULT_CODE, result.resultCode)
@@ -55,7 +60,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ChessOverlayService.EXTRA_MOVE_TIME_MS, moveTimeMs)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            tvStatus.text = "Status: Overlay running! Open your chess app."
+            tvStatus.text = "Status: Screen-Scan + Manual Overlay running!"
         } else {
             tvStatus.text = "Status: Screen capture permission denied."
         }
@@ -86,6 +91,21 @@ class MainActivity : AppCompatActivity() {
             } else {
                 Toast.makeText(this, "Overlay permission already granted!", Toast.LENGTH_SHORT).show()
             }
+        }
+
+        findViewById<Button>(R.id.btnStartManual).setOnClickListener {
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Please grant Draw Over Apps permission first.", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            val (playingWhite, moveTimeMs) = selectedSideAndTime()
+            val serviceIntent = Intent(this, ChessOverlayService::class.java).apply {
+                action = ChessOverlayService.ACTION_START_MANUAL
+                putExtra(ChessOverlayService.EXTRA_PLAYING_WHITE, playingWhite)
+                putExtra(ChessOverlayService.EXTRA_MOVE_TIME_MS, moveTimeMs)
+            }
+            ContextCompat.startForegroundService(this, serviceIntent)
+            tvStatus.text = "Status: Manual Mini-Board running! Open any chess app."
         }
 
         findViewById<Button>(R.id.btnStartOverlay).setOnClickListener {

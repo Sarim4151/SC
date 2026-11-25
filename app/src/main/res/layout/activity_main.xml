@@ -14,7 +14,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="ChessVision Overlay"
+            android:text="ChessVision Overlay v5.2"
             android:textColor="#F8FAFC"
             android:textSize="26sp"
             android:textStyle="bold" />
@@ -116,7 +116,7 @@
             android:id="@+id/tvStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
+            android:layout_marginTop="16dp"
             android:text="Status: Ready"
             android:textColor="#10B981"
             android:textSize="14sp" />
@@ -124,7 +124,7 @@
         <Button
             android:id="@+id/btnOverlayPerm"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
+            android:layout_height="50dp"
             android:layout_marginTop="12dp"
             android:backgroundTint="#334155"
             android:text="1. Grant Draw Over Apps Permission"
@@ -132,12 +132,23 @@
             android:textColor="#FFFFFF" />
 
         <Button
-            android:id="@+id/btnStartOverlay"
+            android:id="@+id/btnStartManual"
             android:layout_width="match_parent"
             android:layout_height="56dp"
             android:layout_marginTop="10dp"
+            android:backgroundTint="#2563EB"
+            android:text="2A. Start Manual Mini-Board (Works Everywhere)"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnStartOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:layout_marginTop="10dp"
             android:backgroundTint="#10B981"
-            android:text="2. Start Chess Overlay"
+            android:text="2B. Start Screen-Scan + Manual Overlay"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textStyle="bold" />
@@ -145,7 +156,7 @@
         <Button
             android:id="@+id/btnStopOverlay"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="46dp"
             android:layout_marginTop="10dp"
             android:backgroundTint="#EF4444"
             android:text="Stop Overlay"
@@ -155,10 +166,10 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="18dp"
             android:lineSpacingExtra="4dp"
-            android:text="Simple &amp; Accurate Usage:\n1. Start Overlay -> choose Entire screen.\n2. Open your chess app and align the green 8x8 box once with Lock.\n3. Tap New right before move 1 (learns all 12 piece shapes cleanly).\n4. After your opponent moves, tap Scan -> ONE clean green arrow shows Stockfish's exact winning move!"
+            android:text="Manual Mode (100% Accurate, works even on black/protected screens):\n• Tap Play SF on the mini-board to apply Stockfish's suggested move in 1 tap.\n• Tap opponent's piece -> destination square -> Stockfish immediately shows your next winning green arrow!"
             android:textColor="#94A3B8"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

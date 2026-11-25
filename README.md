@@ -1,5 +1,5 @@
-# ChessVision Overlay v5.0 (Clean Edition)
+# ChessVision Overlay v5.2 (Manual Mini-Board + Clean Stockfish)
 
-- **Removed all v4 Pro clutter & auto-scan:** No multiple arrows, no eval bar, no background auto-scans during drags/gray dots/Game Over popups.
-- **Restored proven 1-thread / 16MB Stockfish (`SF:`):** Fixes the `Local fallback` regression cleanly.
-- **Gray-Dot Immunity + Hard White/Black Color Lock + Visual Sanity Guard:** One tap on **Scan** after your opponent moves gives ONE crisp green Stockfish arrow.
+- **Manual Mode (Works on EVERY app, even `FLAG_SECURE` black screens!):** Tap **2A. Start Manual Mini-Board** (no screen capture needed) or tap **Board** on the floating pill anytime.
+- **1-Tap `Play SF`:** Applies Stockfish's recommended move on the mini-board in one tap—then just tap your opponent's move on the mini-board to instantly get your next winning green arrow!
+- **Clean single green arrow & proven 1-thread Stockfish (`SF:`)** with zero Pro clutter and zero auto-scan.

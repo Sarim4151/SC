@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ChessVision Overlay</string>
-    <string name="notif_channel_name">ChessVision Screen Analysis</string>
+    <string name="notif_channel_name">ChessVision Analysis</string>
     <string name="notif_title">ChessVision Active</string>
-    <string name="notif_body">Tap Scan after each turn for Stockfish best move.</string>
+    <string name="notif_body">Stockfish overlay ready (Scan or Manual Mini-Board).</string>
 </resources>

@@ -9,18 +9,9 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
 
-class CalibrationOverlayView(
-    context: Context,
-    initialRect: Rect,
-    private val onConfirm: (Rect) -> Unit
-) : View(context) {
-
-    private val frame = Rect(initialRect)
-    private var draggingMove = false
-    private var draggingResize = false
-    private var lastX = 0f
-    private var lastY = 0f
-
+class CalibrationOverlayView(context: Context, initialRect: Rect, private val onConfirm: (Rect) -> Unit) : View(context) {
+    private val frame = Rect(initialRect); private var draggingMove = false; private var draggingResize = false
+    private var lastX = 0f; private var lastY = 0f
     private val dimPaint = Paint().apply { color = Color.argb(95, 0, 0, 0) }
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#10B981"); style = Paint.Style.STROKE; strokeWidth = 6f }
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(140, 16, 185, 129); style = Paint.Style.STROKE; strokeWidth = 2f }

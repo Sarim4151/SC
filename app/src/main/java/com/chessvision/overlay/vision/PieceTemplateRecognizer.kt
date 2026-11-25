@@ -8,40 +8,38 @@ import com.chessvision.overlay.engine.ChessGameState
 import com.chessvision.overlay.engine.ChessMove
 import java.nio.ByteBuffer
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.sqrt
 
 data class SquarePatch(
-    val mask: FloatArray,
-    val edges: FloatArray,
-    val coverage: Float,
-    val edgeEnergy: Float,
-    val fgR: Float,
-    val fgG: Float,
-    val fgB: Float
+    val mask: FloatArray, val edges: FloatArray, val coverage: Float,
+    val edgeEnergy: Float, val interiorLuma: Float,
+    val fgR: Float, val fgG: Float, val fgB: Float
 )
 
 data class BoardSnapshot(val squares: Array<SquarePatch>)
 
-/**
- * Clean v5.0 Piece & Color Recognizer:
- * - Background-subtracted foreground mask + Sobel edge energy
- * - 100% blind to Chess.com gray legal-move dots (requires BOTH sufficient piece coverage AND edge energy)
- * - Hard White/Black color lock + Single-King guarantee
- * - Saves learned piece theme to SharedPreferences automatically
- */
 class PieceTemplateRecognizer {
 
     private val pieceChars = charArrayOf('.', 'P', 'N', 'B', 'R', 'Q', 'K', 'p', 'n', 'b', 'r', 'q', 'k')
     private val templateMask = Array<FloatArray?>(13) { null }
     private val templateEdges = Array<FloatArray?>(13) { null }
-    private var emptyCoverageThresh = 0.16f
+    private var emptyCoverageThresh = 0.13f
     private var emptyEdgeThresh = 14f
-
-    private var whiteR = 220f; private var whiteG = 220f; private var whiteB = 220f
-    private var blackR = 50f; private var blackG = 50f; private var blackB = 70f
+    private var whiteLuma = 235f
+    private var blackLuma = 85f
+    private var whiteR = 235f; private var whiteG = 235f; private var whiteB = 235f
+    private var blackR = 75f; private var blackG = 75f; private var blackB = 85f
 
     private val lumaScratch = FloatArray(GRID * GRID)
-    private val cornerScratch = FloatArray(12)
+    private val rawFgScratch = BooleanArray(GRID * GRID)
+    private val rScratch = FloatArray(GRID * GRID)
+    private val gScratch = FloatArray(GRID * GRID)
+    private val bScratch = FloatArray(GRID * GRID)
+    private val borderR = FloatArray(8)
+    private val borderG = FloatArray(8)
+    private val borderB = FloatArray(8)
+    private val interiorLumaBuf = FloatArray(GRID * GRID)
 
     @Volatile var isTrained = false
         private set
@@ -50,57 +48,38 @@ class PieceTemplateRecognizer {
 
     fun extractSnapshot(image: Image, rect: Rect, playingWhite: Boolean): BoardSnapshot? {
         return try {
-            val plane = image.planes[0]
-            val buf = plane.buffer
-            val pixelStride = plane.pixelStride
-            val rowStride = plane.rowStride
-            val imgW = image.width
-            val imgH = image.height
-            val limit = buf.limit()
+            val plane = image.planes[0]; val buf = plane.buffer
+            val pixelStride = plane.pixelStride; val rowStride = plane.rowStride
+            val imgW = image.width; val imgH = image.height; val limit = buf.limit()
+            val sqW = rect.width() / 8f; val sqH = rect.height() / 8f
 
-            val sqW = rect.width() / 8f
-            val sqH = rect.height() / 8f
-
-            fun readRgb(px: Int, py: Int, out: FloatArray, idx: Int) {
-                val off = py * rowStride + px * pixelStride
-                if (off + 2 < limit) {
-                    out[idx] = (buf.get(off).toInt() and 0xFF).toFloat()
-                    out[idx + 1] = (buf.get(off + 1).toInt() and 0xFF).toFloat()
-                    out[idx + 2] = (buf.get(off + 2).toInt() and 0xFF).toFloat()
-                } else {
-                    out[idx] = 0f; out[idx + 1] = 0f; out[idx + 2] = 0f
-                }
-            }
+            val borderPts = arrayOf(
+                0.08f to 0.18f, 0.08f to 0.50f, 0.08f to 0.82f,
+                0.92f to 0.18f, 0.92f to 0.50f, 0.92f to 0.82f,
+                0.50f to 0.06f, 0.50f to 0.94f
+            )
 
             val patches = Array(64) { idx ->
-                val boardRow = idx / 8
-                val boardCol = idx % 8
-                val screenRow = if (playingWhite) boardRow else 7 - boardRow
-                val screenCol = if (playingWhite) boardCol else 7 - boardCol
+                val br = idx / 8; val bc = idx % 8
+                val sr = if (playingWhite) br else 7 - br; val sc = if (playingWhite) bc else 7 - bc
 
-                val cCoords = arrayOf(0.06f to 0.06f, 0.94f to 0.06f, 0.06f to 0.94f, 0.94f to 0.94f)
-                var bgR = 0f; var bgG = 0f; var bgB = 0f
-                for (ci in 0..3) {
-                    val cpx = (rect.left + (screenCol + cCoords[ci].first) * sqW).toInt().coerceIn(0, imgW - 1)
-                    val cpy = (rect.top + (screenRow + cCoords[ci].second) * sqH).toInt().coerceIn(0, imgH - 1)
-                    readRgb(cpx, cpy, cornerScratch, ci * 3)
-                    bgR += cornerScratch[ci * 3]
-                    bgG += cornerScratch[ci * 3 + 1]
-                    bgB += cornerScratch[ci * 3 + 2]
+                for (bi in 0 until 8) {
+                    val bpx = (rect.left + (sc + borderPts[bi].first) * sqW).toInt().coerceIn(0, imgW - 1)
+                    val bpy = (rect.top + (sr + borderPts[bi].second) * sqH).toInt().coerceIn(0, imgH - 1)
+                    val off = bpy * rowStride + bpx * pixelStride
+                    if (off + 2 < limit) {
+                        borderR[bi] = (buf.get(off).toInt() and 0xFF).toFloat()
+                        borderG[bi] = (buf.get(off + 1).toInt() and 0xFF).toFloat()
+                        borderB[bi] = (buf.get(off + 2).toInt() and 0xFF).toFloat()
+                    } else { borderR[bi] = 0f; borderG[bi] = 0f; borderB[bi] = 0f }
                 }
-                bgR /= 4f; bgG /= 4f; bgB /= 4f
-
-                val mask = FloatArray(GRID * GRID)
-                var fgCount = 0
-                var sumR = 0f; var sumG = 0f; var sumB = 0f
+                val bgR = median8(borderR); val bgG = median8(borderG); val bgB = median8(borderB)
 
                 for (gy in 0 until GRID) {
-                    val fy = 0.14f + (gy / (GRID - 1f)) * 0.72f
-                    val py = (rect.top + (screenRow + fy) * sqH).toInt().coerceIn(0, imgH - 1)
+                    val py = (rect.top + (sr + 0.10f + (gy / (GRID - 1f)) * 0.80f) * sqH).toInt().coerceIn(0, imgH - 1)
                     val rowOff = py * rowStride
                     for (gx in 0 until GRID) {
-                        val fx = 0.14f + (gx / (GRID - 1f)) * 0.72f
-                        val px = (rect.left + (screenCol + fx) * sqW).toInt().coerceIn(0, imgW - 1)
+                        val px = (rect.left + (sc + 0.10f + (gx / (GRID - 1f)) * 0.80f) * sqW).toInt().coerceIn(0, imgW - 1)
                         val off = rowOff + px * pixelStride
                         val r: Float; val g: Float; val b: Float
                         if (off + 2 < limit) {
@@ -108,186 +87,233 @@ class PieceTemplateRecognizer {
                             g = (buf.get(off + 1).toInt() and 0xFF).toFloat()
                             b = (buf.get(off + 2).toInt() and 0xFF).toFloat()
                         } else { r = 0f; g = 0f; b = 0f }
-
                         val k = gy * GRID + gx
+                        rScratch[k] = r; gScratch[k] = g; bScratch[k] = b
                         lumaScratch[k] = 0.299f * r + 0.587f * g + 0.114f * b
+                        val maxDiff = max(abs(r - bgR), max(abs(g - bgG), abs(b - bgB)))
+                        rawFgScratch[k] = maxDiff > 27f
+                    }
+                }
 
-                        val bgDist = (abs(r - bgR) + abs(g - bgG) + abs(b - bgB)) / 3f
-                        if (bgDist > 28f) {
-                            mask[k] = 1f
-                            fgCount++
-                            sumR += r; sumG += g; sumB += b
-                        } else {
-                            mask[k] = 0f
+                val mask = FloatArray(GRID * GRID)
+                var fgCount = 0
+                var intCount = 0
+                var intR = 0f; var intG = 0f; var intB = 0f
+
+                for (gy in 0 until GRID) {
+                    val rowBase = gy * GRID
+                    var left = -1; var right = -1
+                    for (gx in 0 until GRID) {
+                        if (rawFgScratch[rowBase + gx]) {
+                            if (left == -1) left = gx
+                            right = gx
+                        }
+                    }
+                    if (gy in 1 until GRID - 1 && left != -1 && right > left) {
+                        for (gx in left..right) {
+                            mask[rowBase + gx] = 1f; fgCount++
+                        }
+                        if (right - left >= 2) {
+                            for (gx in (left + 1) until right) {
+                                val k = rowBase + gx
+                                interiorLumaBuf[intCount++] = lumaScratch[k]
+                                intR += rScratch[k]; intG += gScratch[k]; intB += bScratch[k]
+                            }
+                        }
+                    } else {
+                        for (gx in 0 until GRID) {
+                            if (rawFgScratch[rowBase + gx]) { mask[rowBase + gx] = 1f; fgCount++ }
                         }
                     }
                 }
 
                 val coverage = fgCount.toFloat() / (GRID * GRID)
-                val fgR = if (fgCount > 0) sumR / fgCount else bgR
-                val fgG = if (fgCount > 0) sumG / fgCount else bgG
-                val fgB = if (fgCount > 0) sumB / fgCount else bgB
-
-                val edges = FloatArray(INNER * INNER)
-                var eSum = 0f
-                for (y in 1 until GRID - 1) {
-                    for (x in 1 until GRID - 1) {
-                        val mag = abs(lumaScratch[y * GRID + (x + 1)] - lumaScratch[y * GRID + (x - 1)]) +
-                                  abs(lumaScratch[(y + 1) * GRID + x] - lumaScratch[(y - 1) * GRID + x])
-                        edges[(y - 1) * INNER + (x - 1)] = mag
-                        eSum += mag
-                    }
+                val interiorLuma: Float
+                val fgR: Float; val fgG: Float; val fgB: Float
+                if (intCount > 0) {
+                    interiorLuma = medianSlice(interiorLumaBuf, intCount)
+                    fgR = intR / intCount; fgG = intG / intCount; fgB = intB / intCount
+                } else {
+                    interiorLuma = 0.299f * bgR + 0.587f * bgG + 0.114f * bgB
+                    fgR = bgR; fgG = bgG; fgB = bgB
                 }
-                val edgeEnergy = eSum / (INNER * INNER)
 
-                SquarePatch(mask, edges, coverage, edgeEnergy, fgR, fgG, fgB)
+                val edges = FloatArray(INNER * INNER); var eSum = 0f
+                for (y in 1 until GRID - 1) for (x in 1 until GRID - 1) {
+                    val mag = abs(lumaScratch[y * GRID + (x + 1)] - lumaScratch[y * GRID + (x - 1)]) +
+                              abs(lumaScratch[(y + 1) * GRID + x] - lumaScratch[(y - 1) * GRID + x])
+                    edges[(y - 1) * INNER + (x - 1)] = mag; eSum += mag
+                }
+                SquarePatch(mask, edges, coverage, eSum / (INNER * INNER), interiorLuma, fgR, fgG, fgB)
             }
             BoardSnapshot(patches)
         } catch (_: Exception) { null }
     }
 
-    fun learnFromStartingPosition(snap: BoardSnapshot, context: Context? = null) {
-        val startState = ChessGameState()
-        val maskSums = Array(13) { FloatArray(GRID * GRID) }
-        val edgeSums = Array(13) { FloatArray(INNER * INNER) }
-        val counts = IntArray(13)
-
-        var maxEmptyCov = 0f; var minPieceCov = 1f
-        var maxEmptyEdge = 0f; var minPieceEdge = Float.MAX_VALUE
-        var wR = 0f; var wG = 0f; var wB = 0f; var wCnt = 0
-        var bR = 0f; var bG = 0f; var bB = 0f; var bCnt = 0
-
+    fun looksLikeStartingPosition(snap: BoardSnapshot): Boolean {
+        var occupiedOuter = 0
+        var emptyMiddle = 0
         for (sq in 0 until 64) {
-            val cls = charToClass(startState.board[sq])
-            val patch = snap.squares[sq]
-            counts[cls]++
+            val row = sq / 8
+            val p = snap.squares[sq]
+            val occupied = p.coverage >= 0.11f && p.edgeEnergy >= 11f
+            if (row == 0 || row == 1 || row == 6 || row == 7) {
+                if (occupied) occupiedOuter++
+            } else {
+                if (!occupied) emptyMiddle++
+            }
+        }
+        return occupiedOuter >= 26 && emptyMiddle >= 26
+    }
+
+    fun learnFromStartingPosition(snap: BoardSnapshot, context: Context? = null): Boolean {
+        if (!looksLikeStartingPosition(snap)) return false
+        val startState = ChessGameState()
+        val maskSums = Array(13) { FloatArray(GRID * GRID) }; val edgeSums = Array(13) { FloatArray(INNER * INNER) }
+        val counts = IntArray(13); var maxEmptyCov = 0f; var minPieceCov = 1f
+        var maxEmptyEdge = 0f; var minPieceEdge = Float.MAX_VALUE
+        var wL = 0f; var wR = 0f; var wG = 0f; var wB = 0f; var wCnt = 0
+        var bL = 0f; var bR = 0f; var bG = 0f; var bB = 0f; var bCnt = 0
+        for (sq in 0 until 64) {
+            val cls = charToClass(startState.board[sq]); val patch = snap.squares[sq]; counts[cls]++
             for (i in 0 until GRID * GRID) maskSums[cls][i] += patch.mask[i]
             for (i in 0 until INNER * INNER) edgeSums[cls][i] += patch.edges[i]
-
             if (cls == 0) {
                 if (patch.coverage > maxEmptyCov) maxEmptyCov = patch.coverage
                 if (patch.edgeEnergy > maxEmptyEdge) maxEmptyEdge = patch.edgeEnergy
             } else {
                 if (patch.coverage < minPieceCov) minPieceCov = patch.coverage
                 if (patch.edgeEnergy < minPieceEdge) minPieceEdge = patch.edgeEnergy
-                if (cls in 1..6) { wR += patch.fgR; wG += patch.fgG; wB += patch.fgB; wCnt++ }
-                else { bR += patch.fgR; bG += patch.fgG; bB += patch.fgB; bCnt++ }
+                if (cls in 1..6) { wL += patch.interiorLuma; wR += patch.fgR; wG += patch.fgG; wB += patch.fgB; wCnt++ }
+                else { bL += patch.interiorLuma; bR += patch.fgR; bG += patch.fgG; bB += patch.fgB; bCnt++ }
             }
         }
-
         for (cls in 1..12) {
             val c = counts[cls].coerceAtLeast(1)
             templateMask[cls] = FloatArray(GRID * GRID) { i -> maskSums[cls][i] / c }
             templateEdges[cls] = FloatArray(INNER * INNER) { i -> edgeSums[cls][i] / c }
         }
-
-        if (wCnt > 0) { whiteR = wR / wCnt; whiteG = wG / wCnt; whiteB = wB / wCnt }
-        if (bCnt > 0) { blackR = bR / bCnt; blackG = bG / bCnt; blackB = bB / bCnt }
-
-        // Floor of 0.14 coverage ignores Chess.com's small gray legal-move dots!
-        emptyCoverageThresh = ((maxEmptyCov * 0.55f + minPieceCov * 0.45f)).coerceIn(0.14f, 0.28f)
-        emptyEdgeThresh = ((maxEmptyEdge * 0.55f + minPieceEdge * 0.45f)).coerceIn(10f, 30f)
+        if (wCnt > 0) { whiteLuma = wL / wCnt; whiteR = wR / wCnt; whiteG = wG / wCnt; whiteB = wB / wCnt }
+        if (bCnt > 0) { blackLuma = bL / bCnt; blackR = bR / bCnt; blackG = bG / bCnt; blackB = bB / bCnt }
+        emptyCoverageThresh = (maxEmptyCov * 0.55f + minPieceCov * 0.45f).coerceIn(0.11f, 0.25f)
+        emptyEdgeThresh = (maxEmptyEdge * 0.55f + minPieceEdge * 0.45f).coerceIn(10f, 28f)
         isTrained = true
         if (context != null) saveTemplates(context)
+        return true
     }
 
     fun saveTemplates(context: Context) {
         try {
-            val totalFloats = 8 + 12 * (GRID * GRID + INNER * INNER)
-            val bb = ByteBuffer.allocate(totalFloats * 4)
-            bb.putFloat(emptyCoverageThresh)
-            bb.putFloat(emptyEdgeThresh)
+            val bb = ByteBuffer.allocate((10 + 12 * (GRID * GRID + INNER * INNER)) * 4)
+            bb.putFloat(emptyCoverageThresh); bb.putFloat(emptyEdgeThresh)
+            bb.putFloat(whiteLuma); bb.putFloat(blackLuma)
             bb.putFloat(whiteR); bb.putFloat(whiteG); bb.putFloat(whiteB)
             bb.putFloat(blackR); bb.putFloat(blackG); bb.putFloat(blackB)
             for (cls in 1..12) {
-                val m = templateMask[cls] ?: FloatArray(GRID * GRID)
-                val e = templateEdges[cls] ?: FloatArray(INNER * INNER)
-                for (v in m) bb.putFloat(v)
-                for (v in e) bb.putFloat(v)
+                for (v in (templateMask[cls] ?: FloatArray(GRID * GRID))) bb.putFloat(v)
+                for (v in (templateEdges[cls] ?: FloatArray(INNER * INNER))) bb.putFloat(v)
             }
-            val encoded = Base64.encodeToString(bb.array(), Base64.NO_WRAP)
             context.getSharedPreferences(THEME_PREFS, Context.MODE_PRIVATE).edit()
-                .putString("templates_v5", encoded)
-                .apply()
+                .putString("templates_v6", Base64.encodeToString(bb.array(), Base64.NO_WRAP)).apply()
         } catch (_: Exception) {}
     }
 
     fun loadTemplates(context: Context): Boolean {
         return try {
-            val encoded = context.getSharedPreferences(THEME_PREFS, Context.MODE_PRIVATE)
-                .getString("templates_v5", null) ?: return false
-            val bytes = Base64.decode(encoded, Base64.NO_WRAP)
-            val bb = ByteBuffer.wrap(bytes)
-            emptyCoverageThresh = bb.float
-            emptyEdgeThresh = bb.float
+            val encoded = context.getSharedPreferences(THEME_PREFS, Context.MODE_PRIVATE).getString("templates_v6", null) ?: return false
+            val bb = ByteBuffer.wrap(Base64.decode(encoded, Base64.NO_WRAP))
+            emptyCoverageThresh = bb.float; emptyEdgeThresh = bb.float
+            whiteLuma = bb.float; blackLuma = bb.float
             whiteR = bb.float; whiteG = bb.float; whiteB = bb.float
             blackR = bb.float; blackG = bb.float; blackB = bb.float
             for (cls in 1..12) {
                 templateMask[cls] = FloatArray(GRID * GRID) { bb.float }
                 templateEdges[cls] = FloatArray(INNER * INNER) { bb.float }
             }
-            isTrained = true
-            true
+            isTrained = true; true
         } catch (_: Exception) { false }
     }
 
-    private fun isSquareEmpty(patch: SquarePatch): Boolean {
-        // Requires BOTH meaningful coverage AND edge energy to be a real piece (blocks gray legal-move dots!)
-        return patch.coverage < emptyCoverageThresh || patch.edgeEnergy < emptyEdgeThresh * 0.72f
+    private fun isSquareEmpty(patch: SquarePatch): Boolean =
+        patch.coverage < emptyCoverageThresh || patch.edgeEnergy < emptyEdgeThresh * 0.72f
+
+    private fun isPatchWhitePiece(patch: SquarePatch): Boolean {
+        val lumaGap = abs(whiteLuma - blackLuma)
+        if (lumaGap >= 45f) {
+            return abs(patch.interiorLuma - whiteLuma) <= abs(patch.interiorLuma - blackLuma)
+        }
+        val dw = colorDist(patch.fgR, patch.fgG, patch.fgB, whiteR, whiteG, whiteB)
+        val db = colorDist(patch.fgR, patch.fgG, patch.fgB, blackR, blackG, blackB)
+        return dw <= db
     }
 
     fun isSquareOwnedBy(snap: BoardSnapshot, sq: Int, isWhite: Boolean): Boolean {
         if (!isTrained || sq !in 0..63) return true
-        val patch = snap.squares[sq]
-        if (isSquareEmpty(patch)) return false
-        val distW = colorDist(patch.fgR, patch.fgG, patch.fgB, whiteR, whiteG, whiteB)
-        val distB = colorDist(patch.fgR, patch.fgG, patch.fgB, blackR, blackG, blackB)
-        return if (isWhite) distW < distB else distB < distW
+        val patch = snap.squares[sq]; if (isSquareEmpty(patch)) return false
+        return isPatchWhitePiece(patch) == isWhite
     }
 
     fun scoreAllSquares(snap: BoardSnapshot): Array<FloatArray> {
         return Array(64) { sq ->
-            val patch = snap.squares[sq]
-            val scores = FloatArray(13)
+            val patch = snap.squares[sq]; val scores = FloatArray(13)
             if (isSquareEmpty(patch)) {
-                scores[0] = 1.5f
-                for (c in 1..12) scores[c] = -1.6f
+                scores[0] = 1.6f; for (c in 1..12) scores[c] = -1.8f
             } else {
-                scores[0] = -1.6f
-                val isWhitePiece = colorDist(patch.fgR, patch.fgG, patch.fgB, whiteR, whiteG, whiteB) <=
-                                   colorDist(patch.fgR, patch.fgG, patch.fgB, blackR, blackG, blackB)
+                scores[0] = -1.8f
+                val isWhitePiece = isPatchWhitePiece(patch)
                 for (cls in 1..12) {
-                    if ((cls in 1..6) != isWhitePiece) {
-                        scores[cls] = -2.2f
-                        continue
-                    }
-                    val mTmpl = templateMask[cls] ?: continue
-                    val eTmpl = templateEdges[cls] ?: continue
-                    scores[cls] = zncc(patch.mask, mTmpl) * 0.55f + zncc(patch.edges, eTmpl) * 0.45f + 0.35f
+                    if ((cls in 1..6) != isWhitePiece) { scores[cls] = -2.5f; continue }
+                    val mTmpl = templateMask[cls] ?: continue; val eTmpl = templateEdges[cls] ?: continue
+                    scores[cls] = zncc(patch.mask, mTmpl) * 0.58f + zncc(patch.edges, eTmpl) * 0.42f + 0.35f
                 }
             }
             scores
         }
     }
 
-    fun recognizeFullBoard(snap: BoardSnapshot): CharArray {
+    fun recognizeFullBoard(snap: BoardSnapshot, nextWhiteToMove: Boolean = true): CharArray {
         val scores = scoreAllSquares(snap)
         val board = CharArray(64) { sq ->
             var best = 0
             for (c in 1..12) if (scores[sq][c] > scores[sq][best]) best = c
             pieceChars[best]
         }
-        enforceSingleKing(board, scores, kingClass = 6, isWhite = true)
-        enforceSingleKing(board, scores, kingClass = 12, isWhite = false)
+        for (c in 0..7) {
+            for (sq in intArrayOf(c, 56 + c)) {
+                if (board[sq] == 'P' || board[sq] == 'p') {
+                    val range = if (board[sq] == 'P') 2..5 else 8..11
+                    var bestAlt = range.first
+                    for (cls in range) if (scores[sq][cls] > scores[sq][bestAlt]) bestAlt = cls
+                    board[sq] = pieceChars[bestAlt]
+                }
+            }
+        }
+        enforceSingleKing(board, scores, 6, true)
+        enforceSingleKing(board, scores, 12, false)
+        val test = ChessGameState()
+        test.setFromRecognizedBoard(board, nextWhiteToMove)
+        if (!test.isLegalForStockfish()) {
+            val attackerRange = if (nextWhiteToMove) 2..5 else 8..11
+            for (sq in 0 until 64) {
+                val cls = charToClass(board[sq])
+                if (cls !in attackerRange) continue
+                val orig = board[sq]
+                val alts = attackerRange.filter { it != cls }.sortedByDescending { scores[sq][it] }
+                for (alt in alts) {
+                    board[sq] = pieceChars[alt]
+                    test.setFromRecognizedBoard(board, nextWhiteToMove)
+                    if (test.isLegalForStockfish()) return board
+                }
+                board[sq] = orig
+            }
+        }
         return board
     }
 
     private fun enforceSingleKing(board: CharArray, scores: Array<FloatArray>, kingClass: Int, isWhite: Boolean) {
-        val kingChar = if (isWhite) 'K' else 'k'
-        val range = if (isWhite) 1..6 else 7..12
+        val kingChar = if (isWhite) 'K' else 'k'; val range = if (isWhite) 1..6 else 7..12
         val currentKings = (0 until 64).filter { board[it] == kingChar }
         if (currentKings.size == 1) return
-
         if (currentKings.isEmpty()) {
             var bestSq = -1; var bestS = Float.NEGATIVE_INFINITY
             for (sq in 0 until 64) {
@@ -299,37 +325,26 @@ class PieceTemplateRecognizer {
             val keepSq = currentKings.maxByOrNull { scores[it][kingClass] } ?: return
             for (sq in currentKings) {
                 if (sq == keepSq) continue
-                var bestAlt = range.first
-                for (c in range) if (c != kingClass && scores[sq][c] > scores[sq][bestAlt]) bestAlt = c
+                var bestAlt = range.first; for (c in range) if (c != kingClass && scores[sq][c] > scores[sq][bestAlt]) bestAlt = c
                 board[sq] = pieceChars[bestAlt]
             }
         }
     }
 
-    /**
-     * Manual Scan resolver:
-     * 1. Tries legal 1-ply and 2-ply moves from current gameState (preserving exact castling/en-passant).
-     * 2. If the user made any different move or jumped ahead, reconstructs the exact 64-square board
-     *    directly from visual piece recognition with side-to-move set to playingWhite!
-     */
     fun resolveManualScan(snap: BoardSnapshot, currentState: ChessGameState, playingWhite: Boolean): BoardUpdateResult {
         if (!isTrained) return BoardUpdateResult.NoChange
-        val scores = scoreAllSquares(snap)
-        val currentScore = scoreBoard(currentState.board, scores)
-
+        val scores = scoreAllSquares(snap); val currentScore = scoreBoard(currentState.board, scores)
         val legal1 = currentState.generateLegalMoves()
         var best1Move: ChessMove? = null; var best1Score = Float.NEGATIVE_INFINITY
         val scored1 = ArrayList<Pair<ChessMove, Float>>(legal1.size)
-
         for (m in legal1) {
             val next = currentState.copy(); next.applyMove(m)
             val s = scoreBoard(next.board, scores)
             scored1.add(m to s)
             if (s > best1Score) { best1Score = s; best1Move = m }
         }
-
         var best2Moves: List<ChessMove>? = null; var best2Score = Float.NEGATIVE_INFINITY
-        for ((m1, _) in scored1.sortedByDescending { it.second }.take(14)) {
+        for ((m1, _) in scored1.sortedByDescending { it.second }.take(16)) {
             val s1 = currentState.copy(); s1.applyMove(m1)
             for (m2 in s1.generateLegalMoves()) {
                 val s2 = s1.copy(); s2.applyMove(m2)
@@ -337,56 +352,47 @@ class PieceTemplateRecognizer {
                 if (sc > best2Score) { best2Score = sc; best2Moves = listOf(m1, m2) }
             }
         }
-
-        // If 2-ply (your move + opponent's reply) fits cleanly -> apply both!
-        if (best2Moves != null && best2Score > currentScore + 1.2f && best2Score >= best1Score + 0.5f) {
-            val testState = currentState.copy()
-            for (m in best2Moves) testState.applyMove(m)
-            if (testState.whiteToMove == playingWhite) {
-                return BoardUpdateResult.Moves(best2Moves)
-            }
+        if (best2Moves != null && best2Score > currentScore + 1.1f && best2Score >= best1Score + 0.45f) {
+            val t = currentState.copy(); for (m in best2Moves) t.applyMove(m)
+            if (t.whiteToMove == playingWhite && t.isLegalForStockfish()) return BoardUpdateResult.Moves(best2Moves)
         }
-
-        // If 1-ply fits cleanly and leads to your turn -> apply it!
-        if (best1Move != null && best1Score > currentScore + 0.9f) {
-            val testState = currentState.copy()
-            testState.applyMove(best1Move)
-            if (testState.whiteToMove == playingWhite) {
-                return BoardUpdateResult.Moves(listOf(best1Move))
-            }
+        if (best1Move != null && best1Score > currentScore + 0.85f) {
+            val t = currentState.copy(); t.applyMove(best1Move)
+            if (t.whiteToMove == playingWhite && t.isLegalForStockfish()) return BoardUpdateResult.Moves(listOf(best1Move))
         }
-
-        // Otherwise, trust direct full-board 12-piece visual recognition with YOUR side to move!
-        val directBoard = recognizeFullBoard(snap)
-        if (directBoard.count { it == 'K' } == 1 && directBoard.count { it == 'k' } == 1) {
+        val directBoard = recognizeFullBoard(snap, playingWhite)
+        val checkState = ChessGameState()
+        checkState.setFromRecognizedBoard(directBoard, playingWhite)
+        if (checkState.isLegalForStockfish()) {
             return BoardUpdateResult.FullResync(directBoard, playingWhite)
         }
         return BoardUpdateResult.NoChange
     }
 
-    private fun colorDist(r1: Float, g1: Float, b1: Float, r2: Float, g2: Float, b2: Float): Float {
-        return abs(r1 - r2) + abs(g1 - g2) + abs(b1 - b2)
+    private fun median8(a: FloatArray): Float {
+        val c = a.copyOf(); c.sort(); return (c[3] + c[4]) * 0.5f
     }
 
+    private fun medianSlice(a: FloatArray, len: Int): Float {
+        val c = a.copyOf(len); c.sort(); return c[len / 2]
+    }
+
+    private fun colorDist(r1: Float, g1: Float, b1: Float, r2: Float, g2: Float, b2: Float) =
+        abs(r1 - r2) + abs(g1 - g2) + abs(b1 - b2)
+
     private fun scoreBoard(board: CharArray, scores: Array<FloatArray>): Float {
-        var sum = 0f; for (sq in 0 until 64) sum += scores[sq][charToClass(board[sq])]; return sum
+        var s = 0f; for (sq in 0 until 64) s += scores[sq][charToClass(board[sq])]; return s
     }
 
     private fun zncc(a: FloatArray, b: FloatArray): Float {
-        val n = a.size; var mA = 0f; var mB = 0f
-        for (i in 0 until n) { mA += a[i]; mB += b[i] }
-        mA /= n; mB /= n
+        val n = a.size; var mA = 0f; var mB = 0f; for (i in 0 until n) { mA += a[i]; mB += b[i] }; mA /= n; mB /= n
         var num = 0f; var dA = 0f; var dB = 0f
         for (i in 0 until n) { val da = a[i] - mA; val db = b[i] - mB; num += da * db; dA += da * da; dB += db * db }
         val denom = sqrt((dA * dB).toDouble()).toFloat()
         return if (denom > 1e-4f) num / denom else 0f
     }
 
-    companion object {
-        private const val GRID = 16
-        private const val INNER = 14
-        private const val THEME_PREFS = "chessvision_theme_cache"
-    }
+    companion object { private const val GRID = 20; private const val INNER = 18; private const val THEME_PREFS = "chessvision_theme_cache" }
 }
 
 sealed class BoardUpdateResult {

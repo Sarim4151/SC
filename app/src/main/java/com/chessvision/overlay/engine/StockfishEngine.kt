@@ -19,10 +19,6 @@ data class EngineResult(
     val engineTag: String = "SF"
 )
 
-/**
- * Rock-solid single-threaded 16MB Stockfish UCI engine (proven 100% stable on Android ARM64,
- * zero MultiPV overhead, zero timeouts).
- */
 class StockfishEngine(private val context: Context) {
 
     private var process: Process? = null
@@ -31,6 +27,7 @@ class StockfishEngine(private val context: Context) {
     private val mutex = Mutex()
 
     @Volatile private var isReady = false
+    @Volatile private var nativeBootFailed = false
     @Volatile var usingFallback = false
         private set
     @Volatile var diagnosticMessage = "not tested"
@@ -40,13 +37,21 @@ class StockfishEngine(private val context: Context) {
         mutex.withLock {
             if (isReady && process?.isAlive == true) return@withLock true
             val ok = withTimeoutOrNull(6000L) { startNativeStockfish(threads, hashMb) } ?: false
-            if (!ok) { stopInternal(); usingFallback = true } else { usingFallback = false }
-            true
+            if (!ok) {
+                stopInternal()
+                nativeBootFailed = true
+                usingFallback = true
+            } else {
+                nativeBootFailed = false
+                usingFallback = false
+            }
+            ok
         }
     }
 
     private fun startNativeStockfish(threads: Int, hashMb: Int): Boolean {
         return try {
+            stopInternal()
             val libDir = context.applicationInfo.nativeLibraryDir
             val binary = File(libDir, "libstockfish.so")
             if (!binary.exists()) { diagnosticMessage = "libstockfish.so missing"; return false }
@@ -82,18 +87,35 @@ class StockfishEngine(private val context: Context) {
 
     suspend fun findBestMove(state: ChessGameState, moveTimeMs: Long = 200L): EngineResult? = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (!isReady && !usingFallback) {
-                val ok = withTimeoutOrNull(6000L) { startNativeStockfish(1, 16) } ?: false
-                if (!ok) { stopInternal(); usingFallback = true }
-            }
-            if (isReady && process?.isAlive == true && !usingFallback) {
-                val fen = state.toFen()
-                val nativeResult = withTimeoutOrNull(moveTimeMs + 3500L) {
-                    queryNativeStockfish(fen, moveTimeMs)
+            if (!state.isLegalForStockfish()) return@withLock null
+            if (!nativeBootFailed) {
+                if (!isReady || process?.isAlive != true) {
+                    val ok = withTimeoutOrNull(6000L) { startNativeStockfish(1, 16) } ?: false
+                    if (!ok) {
+                        stopInternal()
+                        nativeBootFailed = true
+                        usingFallback = true
+                    } else {
+                        usingFallback = false
+                    }
                 }
-                if (nativeResult != null) return@withLock nativeResult
-                stopInternal()
-                usingFallback = true
+                if (isReady && process?.isAlive == true) {
+                    val fen = state.toFen()
+                    val nativeResult = withTimeoutOrNull(moveTimeMs + 3500L) { queryNativeStockfish(fen, moveTimeMs) }
+                    if (nativeResult != null) {
+                        usingFallback = false
+                        return@withLock nativeResult
+                    }
+                    val restarted = withTimeoutOrNull(6000L) { startNativeStockfish(1, 16) } ?: false
+                    if (restarted && isReady && process?.isAlive == true) {
+                        val retryResult = withTimeoutOrNull(moveTimeMs + 3500L) { queryNativeStockfish(fen, moveTimeMs) }
+                        if (retryResult != null) {
+                            usingFallback = false
+                            return@withLock retryResult
+                        }
+                    }
+                    return@withLock null
+                }
             }
             return@withLock FastChessEngine.findBestMove(state, moveTimeMs)
         }
@@ -106,14 +128,10 @@ class StockfishEngine(private val context: Context) {
             var latestEval = ""
             while (true) {
                 val line = reader?.readLine() ?: return null
-                if (line.startsWith("info") && line.contains(" score ")) {
-                    latestEval = parseScore(line)
-                }
+                if (line.startsWith("info") && line.contains(" score ")) latestEval = parseScore(line)
                 if (line.startsWith("bestmove ")) {
                     val move = line.split(" ").getOrNull(1).orEmpty()
-                    return if (move.length >= 4 && move != "(none)") {
-                        EngineResult(move, latestEval, "SF")
-                    } else null
+                    return if (move.length >= 4 && move != "(none)") EngineResult(move, latestEval, "SF") else null
                 }
             }
             null
@@ -150,10 +168,7 @@ class StockfishEngine(private val context: Context) {
         val value = tokens[idx + 2].toIntOrNull() ?: return ""
         return when (type) {
             "mate" -> if (value > 0) "M$value" else "-M${-value}"
-            "cp" -> {
-                val p = value / 100.0
-                if (p >= 0) String.format("+%.1f", p) else String.format("%.1f", p)
-            }
+            "cp" -> { val p = value / 100.0; if (p >= 0) String.format("+%.1f", p) else String.format("%.1f", p) }
             else -> ""
         }
     }

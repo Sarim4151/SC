@@ -36,6 +36,19 @@ class ChessGameState {
         return c
     }
 
+    fun applyUciMove(uci: String): Boolean {
+        if (uci.length < 4) return false
+        val fc = uci[0] - 'a'; val fr = '8' - uci[1]
+        val tc = uci[2] - 'a'; val tr = '8' - uci[3]
+        val promo = uci.getOrNull(4)?.lowercaseChar()
+        val match = generateLegalMoves().firstOrNull { m ->
+            m.fromRow == fr && m.fromCol == fc && m.toRow == tr && m.toCol == tc &&
+                (promo == null || m.promotion == promo)
+        } ?: return false
+        applyMove(match)
+        return true
+    }
+
     fun formatUciReadable(uci: String): String {
         if (uci.length < 4) return uci
         val fc = uci[0] - 'a'; val fr = '8' - uci[1]
@@ -54,6 +67,15 @@ class ChessGameState {
     }
 
     fun isCurrentKingInCheck(): Boolean = isKingInCheck(whiteToMove)
+
+    fun isLegalForStockfish(): Boolean {
+        if (board.count { it == 'K' } != 1 || board.count { it == 'k' } != 1) return false
+        for (c in 0..7) {
+            if (board[c] == 'P' || board[c] == 'p' || board[56 + c] == 'P' || board[56 + c] == 'p') return false
+        }
+        if (isKingInCheck(!whiteToMove)) return false
+        return generateLegalMoves().isNotEmpty()
+    }
 
     fun setFromRecognizedBoard(recognized: CharArray, nextWhiteToMove: Boolean) {
         if (recognized.size != 64) return
