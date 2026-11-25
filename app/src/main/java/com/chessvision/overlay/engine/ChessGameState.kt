@@ -8,6 +8,13 @@ data class ChessMove(
     val isCastleKingSide: Boolean = false, val isCastleQueenSide: Boolean = false
 ) {
     fun toUci(): String = "${'a' + fromCol}${'8' - fromRow}${'a' + toCol}${'8' - toRow}${promotion ?: ""}"
+    fun affectedSquares(): Set<Int> {
+        val set = mutableSetOf(fromRow * 8 + fromCol, toRow * 8 + toCol)
+        if (isEnPassant) set.add(fromRow * 8 + toCol)
+        if (isCastleKingSide) { set.add(fromRow * 8 + 7); set.add(fromRow * 8 + 5) }
+        if (isCastleQueenSide) { set.add(fromRow * 8 + 0); set.add(fromRow * 8 + 3) }
+        return set
+    }
 }
 
 class ChessGameState {
