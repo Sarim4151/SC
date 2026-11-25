@@ -1,0 +1,86 @@
+name: Extract ZIP
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_path:
+        description: "Path to an existing ZIP file in this repository"
+        required: true
+        type: string
+      destination:
+        description: "Folder to extract into"
+        required: false
+        default: "extracted"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract ZIP safely
+        env:
+          ZIP_PATH: ${{ inputs.zip_path }}
+          DESTINATION: ${{ inputs.destination }}
+        run: |
+          python - <<'PY'
+          import os, stat, zipfile
+          from pathlib import Path, PurePosixPath
+
+          repo = Path.cwd().resolve()
+          archive = (repo / os.environ["ZIP_PATH"]).resolve()
+          destination = (repo / (os.environ.get("DESTINATION") or "extracted")).resolve()
+          if repo not in archive.parents or not archive.is_file():
+              raise SystemExit("ZIP_PATH must point to an existing ZIP inside this repository.")
+          if destination != repo and repo not in destination.parents:
+              raise SystemExit("Destination must be inside the repository.")
+          if destination == archive or archive in destination.parents:
+              raise SystemExit("Destination cannot overwrite or contain the source ZIP.")
+
+          max_entries, max_size = 20000, 2 * 1024 * 1024 * 1024
+          total = written = 0
+          with zipfile.ZipFile(archive) as zf:
+              entries = zf.infolist()
+              if len(entries) > max_entries:
+                  raise SystemExit("Archive has too many entries.")
+              for item in entries:
+                  name = item.filename.replace("\\", "/")
+                  path = PurePosixPath(name)
+                  if path.is_absolute() or not path.parts or any(p in ("", ".", "..") for p in path.parts):
+                      print("Skipping unsafe path:", item.filename); continue
+                  if ":" in path.parts[0] or any(ord(ch) < 32 for ch in name):
+                      print("Skipping invalid path:", item.filename); continue
+                  mode = (item.external_attr >> 16) & 0xffff
+                  kind = stat.S_IFMT(mode)
+                  if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
+                      print("Skipping special file:", item.filename); continue
+                  target = (destination / Path(*path.parts)).resolve()
+                  if target != destination and destination not in target.parents:
+                      print("Skipping path escape:", item.filename); continue
+                  if item.is_dir():
+                      target.mkdir(parents=True, exist_ok=True); continue
+                  total += item.file_size
+                  if total > max_size:
+                      raise SystemExit("Expanded archive exceeds the 2 GiB safety limit.")
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with zf.open(item) as src, target.open("wb") as dst:
+                      while chunk := src.read(1024 * 1024):
+                          dst.write(chunk)
+                  written += 1
+                  print("Extracted:", target.relative_to(repo))
+          print(f"Extraction complete: {written} file(s).")
+          PY
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "Extract ZIP archive"
+            git push
+          fi
