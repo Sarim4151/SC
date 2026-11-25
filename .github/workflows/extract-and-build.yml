@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - '**.zip'
+      - '.github/workflows/extract-and-build.yml'
   workflow_dispatch:
 
 permissions:
