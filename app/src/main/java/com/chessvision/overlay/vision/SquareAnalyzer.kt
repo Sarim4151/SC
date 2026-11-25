@@ -6,10 +6,6 @@ import com.chessvision.overlay.engine.ChessGameState
 import com.chessvision.overlay.engine.ChessMove
 import kotlin.math.abs
 
-/**
- * v1.4 Direct-ByteBuffer Square Analyzer (<0.5 ms per frame, ZERO Bitmap allocations!).
- * Completely immune to MediaTek / Mali ImageReader rowStride padding bugs.
- */
 class SquareAnalyzer {
 
     private var baseline: FloatArray? = null
@@ -81,9 +77,6 @@ class SquareAnalyzer {
 
     fun hasBaseline(): Boolean = baseline != null
 
-    /**
-     * Call on every polling tick with the new signature (or null if VirtualDisplay had no new frame).
-     */
     fun detectMoves(currentSig: FloatArray?, state: ChessGameState): List<ChessMove> {
         val current: FloatArray
         if (currentSig != null) {

@@ -1,5 +1,6 @@
 package com.chessvision.overlay
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -16,7 +17,10 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -50,6 +54,8 @@ class ChessOverlayService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
 
     private var arrowView: ArrowOverlayView? = null
     private var controlPillView: View? = null
@@ -67,6 +73,7 @@ class ChessOverlayService : Service() {
     @Volatile private var lockedBoardRect: Rect? = null
     @Volatile private var isUpdatingOverlay = false
     @Volatile private var gotFirstFrame = false
+    @Volatile private var pendingSignature: FloatArray? = null
 
     private var screenWidth = 1080
     private var screenHeight = 2400
@@ -86,7 +93,8 @@ class ChessOverlayService : Service() {
             ACTION_START -> {
                 playingWhite = intent.getBooleanExtra(EXTRA_PLAYING_WHITE, true)
                 moveTimeMs = intent.getLongExtra(EXTRA_MOVE_TIME_MS, 160L)
-                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, -1)
+                // CRITICAL FIX: Activity.RESULT_OK is -1, Activity.RESULT_CANCELED is 0!
+                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val resultData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
                 } else {
@@ -95,7 +103,7 @@ class ChessOverlayService : Service() {
                 }
                 startForegroundWithNotification()
                 setupOverlayViews()
-                if (resultCode != -1 && resultData != null) {
+                if (resultCode == Activity.RESULT_OK && resultData != null) {
                     startMediaProjection(resultCode, resultData)
                     startEngineAndLoop()
                 }
@@ -189,14 +197,50 @@ class ChessOverlayService : Service() {
     }
 
     private fun startMediaProjection(resultCode: Int, data: Intent) {
+        virtualDisplay?.release()
+        imageReader?.close()
+        mediaProjection?.stop()
+        captureThread?.quitSafely()
+
+        val ht = HandlerThread("ChessVisionCaptureThread").apply { start() }
+        val bgHandler = Handler(ht.looper)
+        captureThread = ht
+        captureHandler = bgHandler
+
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val proj = mpm.getMediaProjection(resultCode, data) ?: return
-        proj.registerCallback(object : MediaProjection.Callback() { override fun onStop() { stopSelf() } }, null)
+        proj.registerCallback(
+            object : MediaProjection.Callback() { override fun onStop() { stopSelf() } },
+            Handler(Looper.getMainLooper())
+        )
         mediaProjection = proj
-        imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 3)
+
+        val reader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 3)
+        reader.setOnImageAvailableListener({ r ->
+            val img = try { r.acquireLatestImage() } catch (_: Exception) { null } ?: return@setOnImageAvailableListener
+            try {
+                val rect = lockedBoardRect
+                if (rect != null) {
+                    val sig = squareAnalyzer.extractSignatureFromImage(img, rect, playingWhite)
+                    if (sig != null) {
+                        pendingSignature = sig
+                        if (!gotFirstFrame) {
+                            gotFirstFrame = true
+                            Handler(Looper.getMainLooper()).post {
+                                tvDragHandle?.setTextColor(Color.parseColor("#10B981"))
+                            }
+                        }
+                    }
+                }
+            } finally {
+                img.close()
+            }
+        }, bgHandler)
+        imageReader = reader
+
         virtualDisplay = proj.createVirtualDisplay(
             "ChessVisionCapture", screenWidth, screenHeight, screenDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, imageReader!!.surface, null, null
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, bgHandler
         )
     }
 
@@ -204,7 +248,6 @@ class ChessOverlayService : Service() {
         captureLoopJob?.cancel()
         captureLoopJob = serviceScope.launch {
             withContext(Dispatchers.Main) { tvBestMove?.text = "INIT..." }
-            // Use the exact proven 1-thread / 16MB config first so Stockfish starts cleanly on all devices
             stockfish.start(threads = 1, hashMb = 16)
             if (playingWhite) analyzeCurrentPosition()
             else withContext(Dispatchers.Main) { tvBestMove?.text = "${if (stockfish.usingFallback) "AI" else "SF"} WAIT" }
@@ -213,24 +256,10 @@ class ChessOverlayService : Service() {
                 delay(120L)
                 if (calibrationView != null || isUpdatingOverlay) continue
                 val rect = lockedBoardRect ?: continue
-                val sig = captureBoardSignature(rect)
-                if (sig != null && !gotFirstFrame) {
-                    gotFirstFrame = true
-                    withContext(Dispatchers.Main) {
-                        tvDragHandle?.setTextColor(Color.parseColor("#10B981"))
-                    }
-                }
+                val sig = pendingSignature
+                pendingSignature = null
                 processTick(sig, rect)
             }
-        }
-    }
-
-    private fun captureBoardSignature(rect: Rect): FloatArray? {
-        val image = try { imageReader?.acquireLatestImage() } catch (_: Exception) { null } ?: return null
-        return try {
-            squareAnalyzer.extractSignatureFromImage(image, rect, playingWhite)
-        } finally {
-            image.close()
         }
     }
 
@@ -251,7 +280,7 @@ class ChessOverlayService : Service() {
                     arrowView?.updateOverlay(rect, null, playingWhite, outline = false)
                     tvBestMove?.text = "WAIT..."
                 }
-                resyncBaselineAfterOverlayChange(rect)
+                resyncBaselineAfterOverlayChange()
                 isUpdatingOverlay = false
             }
         }
@@ -272,15 +301,16 @@ class ChessOverlayService : Service() {
                     arrowView?.updateOverlay(rect, null, playingWhite, outline = false)
                 }
             }
-            if (rect != null) resyncBaselineAfterOverlayChange(rect)
+            if (rect != null) resyncBaselineAfterOverlayChange()
         } finally {
             isUpdatingOverlay = false
         }
     }
 
-    private suspend fun resyncBaselineAfterOverlayChange(rect: Rect) {
-        delay(120L)
-        val postSig = captureBoardSignature(rect)
+    private suspend fun resyncBaselineAfterOverlayChange() {
+        delay(130L)
+        val postSig = pendingSignature
+        pendingSignature = null
         if (postSig != null) {
             squareAnalyzer.setBaseline(postSig)
         } else {
@@ -295,11 +325,10 @@ class ChessOverlayService : Service() {
                 gameState.reset()
                 val rect = lockedBoardRect
                 withContext(Dispatchers.Main) { arrowView?.updateOverlay(rect, null, playingWhite, outline = false) }
-                delay(100L)
-                val sig = if (rect != null) captureBoardSignature(rect) else null
+                delay(110L)
+                val sig = pendingSignature
+                pendingSignature = null
                 if (sig != null) {
-                    gotFirstFrame = true
-                    withContext(Dispatchers.Main) { tvDragHandle?.setTextColor(Color.parseColor("#10B981")) }
                     squareAnalyzer.setBaseline(sig)
                 } else {
                     squareAnalyzer.clear()
@@ -337,6 +366,7 @@ class ChessOverlayService : Service() {
         arrowView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         controlPillView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         virtualDisplay?.release(); imageReader?.close(); mediaProjection?.stop()
+        captureThread?.quitSafely()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

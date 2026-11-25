@@ -1,7 +1,6 @@
-# ChessVision Overlay v1.4 (Android)
+# ChessVision Overlay v1.5 (Android)
 
-## What's Fixed in v1.4
-- **Fixed zero move detection on MediaTek / Mali phones:** Replaced `Bitmap.copyPixelsFromBuffer()` (which throws `Buffer not large enough for pixels` on padded `rowStride` frames and was silently returning `null`) with direct `Image.Plane` ByteBuffer sampling (<0.5 ms, zero allocations).
-- **Forced "Entire Screen" capture default on Android 14/15** via `MediaProjectionConfig.createConfigForDefaultDisplay()`.
-- **Fixed Stockfish in the overlay service:** Matched the proven 1-thread / 16 MB config from `MainActivity` and added an end-to-end `go movetime 80` check on startup.
-- **Live vision indicator:** The `::` drag handle on the floating pill turns **green** the moment live screen capture frames are flowing.
+## What's Fixed in v1.5
+- **Fixed the root cause of yellow `::` dots & zero move tracking:** `Activity.RESULT_OK` in Android is `-1`, and `ChessOverlayService` checked `if (resultCode != -1)`—so screen capture (`startMediaProjection`) and the background loop were skipped on startup! Fixed to `resultCode == Activity.RESULT_OK`.
+- **Upgraded to event-driven `ImageReader.OnImageAvailableListener`** on a dedicated `HandlerThread` for instant, zero-drop frame capture.
+- **Updated GitHub Actions to `@v5`** to silence the Node.js 20 deprecation warnings.
