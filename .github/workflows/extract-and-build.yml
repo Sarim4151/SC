@@ -126,13 +126,36 @@ jobs:
           compression-level: 0
 
       - name: Publish APK to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: android-debug-${{ github.run_number }}
-          name: Android Debug Build #${{ github.run_number }}
-          prerelease: true
-          draft: false
-          generate_release_notes: true
-          files: |
-            **/build/outputs/apk/**/*.apk
-          fail_on_unmatched_files: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="android-debug-${GITHUB_RUN_NUMBER}"
+          mapfile -t APKS < <(find . -type f -path '*/build/outputs/apk/*/*.apk' -not -path '*/build/intermediates/*' | sort)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "ERROR: No APK files found for release upload."
+            exit 1
+          fi
+
+          echo "APK files to publish:"
+          for apk in "${APKS[@]}"; do
+            ls -lh "$apk"
+            sha256sum "$apk"
+          done
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; updating its metadata."
+            gh release edit "$TAG" --title "Android Debug Build #${GITHUB_RUN_NUMBER}" --prerelease
+          else
+            echo "Creating release $TAG."
+            gh release create "$TAG" --title "Android Debug Build #${GITHUB_RUN_NUMBER}" --notes "Automated Android debug APK build from commit ${GITHUB_SHA}." --prerelease
+          fi
+
+          for apk in "${APKS[@]}"; do
+            echo "Uploading $apk to release $TAG"
+            gh release upload "$TAG" "$apk" --clobber
+          done
+
+          echo "Verifying uploaded release assets:"
+          gh release view "$TAG" --json url,assets
