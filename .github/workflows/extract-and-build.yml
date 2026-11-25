@@ -4,7 +4,6 @@ on:
   push:
     paths:
       - '**.zip'
-      - '.github/workflows/extract-and-build.yml'
   workflow_dispatch:
 
 permissions:
@@ -39,77 +38,79 @@ jobs:
               and ".git" not in p.parts and ".github" not in p.parts
           ]
           if not candidates:
-              raise SystemExit("ERROR: No .zip archive was found anywhere in the repository.")
-
-          def commit_time(path):
-              try:
-                  return int(subprocess.check_output(
-                      ["git", "log", "-1", "--format=%ct", "--", str(path.relative_to(repo))],
-                      text=True, stderr=subprocess.DEVNULL
-                  ).strip() or "0")
-              except Exception:
-                  return 0
-
-          candidates.sort(key=lambda p: (commit_time(p), p.stat().st_mtime_ns, str(p)))
-          archive = candidates[-1]
-          print(f"Selected uploaded archive: {archive.relative_to(repo)}")
-
-          if not zipfile.is_zipfile(archive):
-              raise SystemExit(f"ERROR: The uploaded file is not a valid ZIP archive: {archive.name}")
-
-          temp = Path(tempfile.mkdtemp(prefix="android-project-"))
-          with zipfile.ZipFile(archive) as zf:
-              bad = zf.testzip()
-              if bad:
-                  raise SystemExit(f"ERROR: ZIP integrity check failed at: {bad}")
-              zf.extractall(temp)
-
-          ignored = {".git", ".github", "__MACOSX"}
-          def valid_project_root(base):
-              settings = [p.parent for p in base.rglob("settings.gradle") if not ignored.intersection(p.parts)]
-              settings += [p.parent for p in base.rglob("settings.gradle.kts") if not ignored.intersection(p.parts)]
-              if settings:
-                  return min(settings, key=lambda p: len(p.parts))
-              wrappers = [p.parent for p in base.rglob("gradlew") if not ignored.intersection(p.parts)]
-              if wrappers:
-                  return min(wrappers, key=lambda p: len(p.parts))
-              builds = [p.parent for name in ("build.gradle", "build.gradle.kts")
-                        for p in base.rglob(name) if not ignored.intersection(p.parts)]
-              if builds:
-                  return min(builds, key=lambda p: len(p.parts))
-              return base
-
-          project = valid_project_root(temp)
-          print(f"Detected project root inside ZIP: {project}")
-
-          # Replace the old extracted project while preserving this workflow and Git metadata.
-          for item in repo.iterdir():
-              if item.name in {".git", ".github"}:
-                  continue
-              if item.is_dir():
-                  shutil.rmtree(item)
-              else:
-                  item.unlink()
-
-          for item in project.iterdir():
-              if item.name in ignored or item.suffix.lower() == ".zip":
-                  continue
-              destination = repo / item.name
-              if item.is_dir():
-                  shutil.copytree(item, destination, dirs_exist_ok=True)
-              else:
-                  shutil.copy2(item, destination)
-
-          # Remove all uploaded archives after successful extraction.
-          for p in candidates:
-              if p.exists():
-                  p.unlink()
-
-          if not ((repo / "settings.gradle").exists() or (repo / "settings.gradle.kts").exists()):
-              raise SystemExit("ERROR: ZIP extracted, but no Gradle settings.gradle(.kts) was found. This does not appear to be a complete Gradle project.")
-          if not (repo / "app").exists() and not any(repo.glob("*/build.gradle*")):
-              print("WARNING: No conventional app/ module found; Gradle build will determine available Android modules.")
-          print("ZIP extraction and Android project-root detection completed.")
+    if not ((repo / "settings.gradle").exists() or (repo / "settings.gradle.kts").exists()):
+        raise SystemExit("ERROR: No ZIP archive found and no existing Gradle project is present.")
+    print("No ZIP archive found; building the existing Android project.")
+else:
+    def commit_time(path):
+                  try:
+                      return int(subprocess.check_output(
+                          ["git", "log", "-1", "--format=%ct", "--", str(path.relative_to(repo))],
+                          text=True, stderr=subprocess.DEVNULL
+                      ).strip() or "0")
+                  except Exception:
+                      return 0
+    
+              candidates.sort(key=lambda p: (commit_time(p), p.stat().st_mtime_ns, str(p)))
+              archive = candidates[-1]
+              print(f"Selected uploaded archive: {archive.relative_to(repo)}")
+    
+              if not zipfile.is_zipfile(archive):
+                  raise SystemExit(f"ERROR: The uploaded file is not a valid ZIP archive: {archive.name}")
+    
+              temp = Path(tempfile.mkdtemp(prefix="android-project-"))
+              with zipfile.ZipFile(archive) as zf:
+                  bad = zf.testzip()
+                  if bad:
+                      raise SystemExit(f"ERROR: ZIP integrity check failed at: {bad}")
+                  zf.extractall(temp)
+    
+              ignored = {".git", ".github", "__MACOSX"}
+              def valid_project_root(base):
+                  settings = [p.parent for p in base.rglob("settings.gradle") if not ignored.intersection(p.parts)]
+                  settings += [p.parent for p in base.rglob("settings.gradle.kts") if not ignored.intersection(p.parts)]
+                  if settings:
+                      return min(settings, key=lambda p: len(p.parts))
+                  wrappers = [p.parent for p in base.rglob("gradlew") if not ignored.intersection(p.parts)]
+                  if wrappers:
+                      return min(wrappers, key=lambda p: len(p.parts))
+                  builds = [p.parent for name in ("build.gradle", "build.gradle.kts")
+                            for p in base.rglob(name) if not ignored.intersection(p.parts)]
+                  if builds:
+                      return min(builds, key=lambda p: len(p.parts))
+                  return base
+    
+              project = valid_project_root(temp)
+              print(f"Detected project root inside ZIP: {project}")
+    
+              # Replace the old extracted project while preserving this workflow and Git metadata.
+              for item in repo.iterdir():
+                  if item.name in {".git", ".github"}:
+                      continue
+                  if item.is_dir():
+                      shutil.rmtree(item)
+                  else:
+                      item.unlink()
+    
+              for item in project.iterdir():
+                  if item.name in ignored or item.suffix.lower() == ".zip":
+                      continue
+                  destination = repo / item.name
+                  if item.is_dir():
+                      shutil.copytree(item, destination, dirs_exist_ok=True)
+                  else:
+                      shutil.copy2(item, destination)
+    
+              # Remove all uploaded archives after successful extraction.
+              for p in candidates:
+                  if p.exists():
+                      p.unlink()
+    
+              if not ((repo / "settings.gradle").exists() or (repo / "settings.gradle.kts").exists()):
+                  raise SystemExit("ERROR: ZIP extracted, but no Gradle settings.gradle(.kts) was found. This does not appear to be a complete Gradle project.")
+              if not (repo / "app").exists() and not any(repo.glob("*/build.gradle*")):
+                  print("WARNING: No conventional app/ module found; Gradle build will determine available Android modules.")
+              print("ZIP extraction and Android project-root detection completed.")
           PY
 
       - name: Commit extracted project to repository
@@ -134,6 +135,11 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
 
       - name: Set up Gradle fallback
         uses: gradle/actions/setup-gradle@v4
