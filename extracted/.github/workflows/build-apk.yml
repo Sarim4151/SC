@@ -1,0 +1,77 @@
+name: Build ChessVisionOverlay APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Compile Stockfish & Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Locate Android NDK and Compile Stockfish (arm64-v8a)
+        run: |
+          set -euo pipefail
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ -z "$NDK_DIR" ]; then
+            NDK_DIR=$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            echo "Installing Android NDK via sdkmanager..."
+            yes | sdkmanager --licenses >/dev/null || true
+            sdkmanager "ndk;26.3.11579264"
+            NDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/26.3.11579264"
+          fi
+          echo "Using NDK: $NDK_DIR"
+          TOOLCHAIN_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="$TOOLCHAIN_BIN:$PATH"
+
+          git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /tmp/Stockfish
+          cd /tmp/Stockfish/src
+          make -j"$(nproc)" net
+
+          CXX_BIN=$(ls "$TOOLCHAIN_BIN"/aarch64-linux-android2*-clang++ 2>/dev/null | sort -V | head -n 1)
+          echo "Compiling Stockfish with: $CXX_BIN"
+          make -j"$(nproc)" build ARCH=armv8 COMP=ndk COMPCXX="$CXX_BIN" EXTRALDFLAGS="-static-libstdc++"
+
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
+          cp stockfish "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
+
+          # Verify dynamic dependencies; bundle libc++_shared.so if Stockfish still references it
+          llvm-readelf -d stockfish | grep NEEDED || true
+          if llvm-readelf -d stockfish | grep -q "libc++_shared.so"; then
+            LIBCPP=$(find "$NDK_DIR" -path "*aarch64-linux-android*" -name "libc++_shared.so" | head -n 1 || true)
+            if [ -n "$LIBCPP" ]; then
+              echo "Bundling $LIBCPP"
+              cp "$LIBCPP" "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libc++_shared.so"
+            fi
+          fi
+          ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChessVisionOverlay-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
