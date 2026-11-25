@@ -10,7 +10,7 @@ on:
       destination:
         description: "Folder to extract into"
         required: false
-        default: "extracted"
+        default: "."
         type: string
 
 permissions:
@@ -32,7 +32,7 @@ jobs:
 
           repo = Path.cwd().resolve()
           archive = (repo / os.environ["ZIP_PATH"]).resolve()
-          destination = (repo / (os.environ.get("DESTINATION") or "extracted")).resolve()
+          destination = (repo / (os.environ.get("DESTINATION") or ".")).resolve()
           if repo not in archive.parents or not archive.is_file():
               raise SystemExit("ZIP_PATH must point to an existing ZIP inside this repository.")
           if destination != repo and repo not in destination.parents:
