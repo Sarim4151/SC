@@ -8,13 +8,6 @@ data class ChessMove(
     val isCastleKingSide: Boolean = false, val isCastleQueenSide: Boolean = false
 ) {
     fun toUci(): String = "${'a' + fromCol}${'8' - fromRow}${'a' + toCol}${'8' - toRow}${promotion ?: ""}"
-    fun affectedSquares(): Set<Int> {
-        val set = mutableSetOf(fromRow * 8 + fromCol, toRow * 8 + toCol)
-        if (isEnPassant) set.add(fromRow * 8 + toCol)
-        if (isCastleKingSide) { set.add(fromRow * 8 + 7); set.add(fromRow * 8 + 5) }
-        if (isCastleQueenSide) { set.add(fromRow * 8 + 0); set.add(fromRow * 8 + 3) }
-        return set
-    }
 }
 
 class ChessGameState {
@@ -27,6 +20,7 @@ class ChessGameState {
 
     init { reset() }
     fun reset() { loadFromFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1") }
+
     fun copy(): ChessGameState {
         val c = ChessGameState(); board.copyInto(c.board)
         c.whiteToMove = whiteToMove; c.castleWK = castleWK; c.castleWQ = castleWQ
@@ -34,7 +28,20 @@ class ChessGameState {
         c.halfMoveClock = halfMoveClock; c.fullMoveNumber = fullMoveNumber
         return c
     }
+
     fun isCurrentKingInCheck(): Boolean = isKingInCheck(whiteToMove)
+
+    fun setFromRecognizedBoard(recognized: CharArray, nextWhiteToMove: Boolean) {
+        if (recognized.size != 64) return
+        if (recognized.count { it == 'K' } != 1 || recognized.count { it == 'k' } != 1) return
+        recognized.copyInto(board)
+        whiteToMove = nextWhiteToMove
+        castleWK = board[7 * 8 + 4] == 'K' && board[7 * 8 + 7] == 'R'
+        castleWQ = board[7 * 8 + 4] == 'K' && board[7 * 8 + 0] == 'R'
+        castleBK = board[0 * 8 + 4] == 'k' && board[0 * 8 + 7] == 'r'
+        castleBQ = board[0 * 8 + 4] == 'k' && board[0 * 8 + 0] == 'r'
+        epSquare = -1
+    }
 
     fun loadFromFen(fen: String) {
         val parts = fen.trim().split(" "); val rows = parts[0].split("/")

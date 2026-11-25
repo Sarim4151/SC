@@ -14,7 +14,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="ChessVision Overlay v1.5"
+            android:text="ChessVision Overlay v2.1"
             android:textColor="#F8FAFC"
             android:textSize="26sp"
             android:textStyle="bold" />
@@ -24,7 +24,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Engine check: testing Stockfish move..."
+            android:text="Engine check: testing Stockfish + Online Cloud..."
             android:textColor="#FBBF24"
             android:textSize="13sp" />
 
@@ -72,7 +72,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="14dp"
                 android:text="Engine Speed"
                 android:textColor="#E2E8F0"
                 android:textSize="14sp"
@@ -110,13 +110,23 @@
                     android:text="Strong (350ms)"
                     android:textColor="#F8FAFC" />
             </RadioGroup>
+
+            <CheckBox
+                android:id="@+id/cbOnlineMode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:checked="true"
+                android:text="Online Cloud Mode (Lichess Depth-40+ Eval, Opening Book &amp; 7-Piece Endgame Tablebase)"
+                android:textColor="#38BDF8"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/tvStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
+            android:layout_marginTop="16dp"
             android:text="Status: Ready"
             android:textColor="#10B981"
             android:textSize="14sp" />
@@ -125,7 +135,7 @@
             android:id="@+id/btnOverlayPerm"
             android:layout_width="match_parent"
             android:layout_height="52dp"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="12dp"
             android:backgroundTint="#334155"
             android:text="1. Grant Draw Over Apps Permission"
             android:textAllCaps="false"
@@ -135,9 +145,9 @@
             android:id="@+id/btnStartOverlay"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="10dp"
             android:backgroundTint="#10B981"
-            android:text="2. Start Real-Time Chess Overlay"
+            android:text="2. Start Online + Stockfish Overlay"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textStyle="bold" />
@@ -155,10 +165,10 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
+            android:layout_marginTop="18dp"
             android:lineSpacingExtra="4dp"
-            android:text="How to use properly:\n1. Tap Start Overlay -> choose ENTIRE SCREEN.\n2. Open your chess app and start a NEW game.\n3. Tap Lock once to line up the green 8x8 box.\n4. Tap New before move 1 (green :: means live vision is active)."
+            android:text="Source tags on the pill:\n• TB: Perfect 7-piece Syzygy Endgame Tablebase\n• CLD: Lichess Cloud Stockfish (depth 35–60+, green #1 arrow + blue #2 arrow)\n• SF: Local Stockfish NNUE (instant fallback for novel positions)"
             android:textColor="#94A3B8"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

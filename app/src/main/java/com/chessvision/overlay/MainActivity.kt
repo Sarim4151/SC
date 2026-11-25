@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
@@ -20,6 +21,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.chessvision.overlay.engine.ChessGameState
+import com.chessvision.overlay.engine.CloudChessApi
 import com.chessvision.overlay.engine.StockfishEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +34,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvEngineDiag: TextView
     private lateinit var rgSide: RadioGroup
     private lateinit var rgSpeed: RadioGroup
+    private lateinit var cbOnlineMode: CheckBox
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -53,6 +56,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ChessOverlayService.EXTRA_RESULT_DATA, result.data)
                 putExtra(ChessOverlayService.EXTRA_PLAYING_WHITE, playingWhite)
                 putExtra(ChessOverlayService.EXTRA_MOVE_TIME_MS, moveTimeMs)
+                putExtra(ChessOverlayService.EXTRA_ONLINE_MODE, cbOnlineMode.isChecked)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
             tvStatus.text = "Status: Overlay running! Open your chess app."
@@ -69,6 +73,7 @@ class MainActivity : AppCompatActivity() {
         tvEngineDiag = findViewById(R.id.tvEngineDiag)
         rgSide = findViewById(R.id.rgSide)
         rgSpeed = findViewById(R.id.rgSpeed)
+        cbOnlineMode = findViewById(R.id.cbOnlineMode)
 
         runEngineSelfTest()
 
@@ -121,17 +126,22 @@ class MainActivity : AppCompatActivity() {
         CoroutineScope(Dispatchers.IO).launch {
             val probe = StockfishEngine(applicationContext)
             probe.start(threads = 1, hashMb = 16)
-            val testRes = probe.findBestMove(ChessGameState(), 80L)
-            val isSf = !probe.usingFallback && testRes?.engineTag == "SF"
+            val state = ChessGameState()
+            val sfRes = probe.findBestMove(state, 80L)
+            val isSf = !probe.usingFallback && sfRes?.engineTag == "SF"
             val info = probe.diagnosticMessage
             probe.stop()
+
+            val cloudRes = CloudChessApi.queryBestAnalysis(state)
+            val cloudStatus = if (cloudRes != null) "Online Cloud OK" else "Offline"
+
             withContext(Dispatchers.Main) {
                 if (isSf) {
                     tvEngineDiag.setTextColor(Color.parseColor("#10B981"))
-                    tvEngineDiag.text = "Engine: Stockfish READY ($info, test=${testRes?.bestMove})"
+                    tvEngineDiag.text = "Stockfish READY ($info) • $cloudStatus"
                 } else {
                     tvEngineDiag.setTextColor(Color.parseColor("#FBBF24"))
-                    tvEngineDiag.text = "Engine: Fallback AI ($info)"
+                    tvEngineDiag.text = "Fallback AI ($info) • $cloudStatus"
                 }
             }
         }

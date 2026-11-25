@@ -16,7 +16,9 @@ import java.io.OutputStreamWriter
 data class EngineResult(
     val bestMove: String,
     val evalText: String,
-    val engineTag: String = "SF"
+    val engineTag: String = "SF",
+    val altMove: String? = null,
+    val detailText: String = ""
 )
 
 class StockfishEngine(private val context: Context) {
@@ -40,12 +42,7 @@ class StockfishEngine(private val context: Context) {
                 diagnosticMessage = "timeout starting Stockfish"
                 false
             }
-            if (!ok) {
-                stopInternal()
-                usingFallback = true
-            } else {
-                usingFallback = false
-            }
+            if (!ok) { stopInternal(); usingFallback = true } else { usingFallback = false }
             true
         }
     }
@@ -71,14 +68,14 @@ class StockfishEngine(private val context: Context) {
             val (uciOk, uciLog) = waitForToken("uciok")
             if (!uciOk) {
                 val exitCode = try { proc.exitValue() } catch (_: Exception) { -999 }
-                diagnosticMessage = "uci exit=$exitCode: ${uciLog.take(100)}"
+                diagnosticMessage = "uci exit=$exitCode"
                 return false
             }
             sendRaw("setoption name Threads value $threads")
             sendRaw("setoption name Hash value $hashMb")
             sendRaw("isready")
-            val (readyOk, readyLog) = waitForToken("readyok")
-            if (!readyOk) { diagnosticMessage = "ready fail: ${readyLog.take(100)}"; return false }
+            val (readyOk, _) = waitForToken("readyok")
+            if (!readyOk) { diagnosticMessage = "ready fail"; return false }
             isReady = true
             diagnosticMessage = uciLog.lines().firstOrNull { it.startsWith("id name ") }?.removePrefix("id name ") ?: "ARM64"
             true
@@ -99,7 +96,7 @@ class StockfishEngine(private val context: Context) {
                 val fen = state.toFen()
                 val nativeResult = withTimeoutOrNull(moveTimeMs + 3500L) { queryNativeStockfish(fen, moveTimeMs) }
                 if (nativeResult != null) return@withLock nativeResult
-                diagnosticMessage = "go failed/timeout (last=$lastGoLine)"
+                diagnosticMessage = "go failed (last=$lastGoLine)"
                 stopInternal()
                 usingFallback = true
             }
@@ -112,13 +109,28 @@ class StockfishEngine(private val context: Context) {
             sendRaw("position fen $fen")
             sendRaw("go movetime $moveTimeMs")
             var latestEval = ""
+            var latestPv = ""
+            var latestDepth = ""
             while (true) {
                 val line = reader?.readLine() ?: return null
                 lastGoLine = line.take(80)
-                if (line.startsWith("info") && line.contains(" score ")) latestEval = parseScore(line)
+                if (line.startsWith("info") && line.contains(" score ")) {
+                    latestEval = parseScore(line)
+                    val dIdx = line.indexOf("depth ")
+                    if (dIdx != -1) {
+                        latestDepth = "d" + line.substring(dIdx + 6).substringBefore(" ")
+                    }
+                    val pvIdx = line.indexOf(" pv ")
+                    if (pvIdx != -1) {
+                        latestPv = line.substring(pvIdx + 4).trim().split(" ").take(4).joinToString(" ")
+                    }
+                }
                 if (line.startsWith("bestmove ")) {
                     val move = line.split(" ").getOrNull(1).orEmpty()
-                    return if (move.length >= 4 && move != "(none)") EngineResult(move, latestEval, "SF") else null
+                    val detail = if (latestDepth.isNotEmpty() && latestPv.isNotEmpty()) "$latestDepth: $latestPv" else latestPv
+                    return if (move.length >= 4 && move != "(none)") {
+                        EngineResult(move, latestEval, "SF", null, detail)
+                    } else null
                 }
             }
             null

@@ -1,6 +1,9 @@
-# ChessVision Overlay v1.5 (Android)
+# ChessVision Overlay v2.1 (Online Cloud + Local Stockfish)
 
-## What's Fixed in v1.5
-- **Fixed the root cause of yellow `::` dots & zero move tracking:** `Activity.RESULT_OK` in Android is `-1`, and `ChessOverlayService` checked `if (resultCode != -1)`—so screen capture (`startMediaProjection`) and the background loop were skipped on startup! Fixed to `resultCode == Activity.RESULT_OK`.
-- **Upgraded to event-driven `ImageReader.OnImageAvailableListener`** on a dedicated `HandlerThread` for instant, zero-drop frame capture.
-- **Updated GitHub Actions to `@v5`** to silence the Node.js 20 deprecation warnings.
+## What's New in v2.1
+- **Online Cloud Mode (`CloudChessApi.kt`):** Runs in parallel with local Stockfish using official free Lichess APIs (no API key needed):
+  - **`TB:`** Syzygy 7-piece Endgame Tablebase (`tablebase.lichess.ovh`) for mathematically solved endgames.
+  - **`CLD:`** Lichess Cloud Eval (`lichess.org/api/cloud-eval`) for depth 35–60+ cloud Stockfish analysis + top 2 lines.
+  - **Opening Explorer (`explorer.lichess.org/masters`)** showing live opening names and master continuations right below the move pill.
+- **Dual Arrows:** Green arrow = #1 winning move, translucent blue arrow = #2 backup line.
+- **Instant Local Stockfish Fallback (`SF:`):** Automatically takes over with zero delay for novel positions or offline play.
