@@ -1,9 +1,8 @@
-# ChessVision Overlay v2.1 (Online Cloud + Local Stockfish)
+# ChessVision Pro v4.0 (Android)
 
-## What's New in v2.1
-- **Online Cloud Mode (`CloudChessApi.kt`):** Runs in parallel with local Stockfish using official free Lichess APIs (no API key needed):
-  - **`TB:`** Syzygy 7-piece Endgame Tablebase (`tablebase.lichess.ovh`) for mathematically solved endgames.
-  - **`CLD:`** Lichess Cloud Eval (`lichess.org/api/cloud-eval`) for depth 35–60+ cloud Stockfish analysis + top 2 lines.
-  - **Opening Explorer (`explorer.lichess.org/masters`)** showing live opening names and master continuations right below the move pill.
-- **Dual Arrows:** Green arrow = #1 winning move, translucent blue arrow = #2 backup line.
-- **Instant Local Stockfish Fallback (`SF:`):** Automatically takes over with zero delay for novel positions or offline play.
+## What's New in v4.0 Pro
+- **Live Win-Probability Eval Bar** drawn cleanly along the left edge of the board.
+- **Triple-Arrow Intelligence:** Green (#1 winning move), Blue (#2 backup move via Multi-PV 2), and Dashed Orange-Red (opponent's predicted best reply).
+- **Persistent Piece Theme Memory:** Saves your learned 12-piece theme automatically so it works immediately even if you restart mid-game.
+- **Readable SAN Move Notation + Threat Alerts:** Displays `Nf3`, `Bxc4`, `O-O` in **Gold** for forced mates and **Red** for danger/blunder alerts.
+- **Collapsible Pill (`-`/`+`) + Undo (`<`) + Zero-Lag FEN LRU Cache + Reusable Capture Buffers.**

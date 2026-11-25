@@ -11,8 +11,8 @@ android {
         applicationId = "com.chessvision.overlay"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "2.1.0"
+        versionCode = 11
+        versionName = "4.0.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

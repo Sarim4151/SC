@@ -36,6 +36,24 @@ class ChessGameState {
         return c
     }
 
+    /** Formats a UCI move like "g1f3" into readable chess notation like "Nf3", "Bxc4", "O-O". */
+    fun formatUciReadable(uci: String): String {
+        if (uci.length < 4) return uci
+        val fc = uci[0] - 'a'; val fr = '8' - uci[1]
+        val tc = uci[2] - 'a'; val tr = '8' - uci[3]
+        if (fc !in 0..7 || fr !in 0..7 || tc !in 0..7 || tr !in 0..7) return uci
+        val piece = board[fr * 8 + fc].uppercaseChar()
+        val dest = uci.substring(2, 4)
+        val isCapture = board[tr * 8 + tc] != '.'
+        if (piece == 'K' && abs(tc - fc) == 2) return if (tc > fc) "O-O" else "O-O-O"
+        val promo = if (uci.length >= 5) "=${uci[4].uppercaseChar()}" else ""
+        return when (piece) {
+            'P' -> if (isCapture || fc != tc) "${uci[0]}x$dest$promo" else "$dest$promo"
+            'N', 'B', 'R', 'Q', 'K' -> "$piece${if (isCapture) "x" else ""}$dest"
+            else -> uci
+        }
+    }
+
     fun isCurrentKingInCheck(): Boolean = isKingInCheck(whiteToMove)
 
     fun setFromRecognizedBoard(recognized: CharArray, nextWhiteToMove: Boolean) {

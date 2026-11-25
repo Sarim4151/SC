@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ChessVision Overlay</string>
+    <string name="app_name">ChessVision Pro</string>
     <string name="notif_channel_name">ChessVision Screen Analysis</string>
-    <string name="notif_title">ChessVision Active</string>
-    <string name="notif_body">Online Cloud + Stockfish live chess analysis.</string>
+    <string name="notif_title">ChessVision v4.0 Pro Active</string>
+    <string name="notif_body">Live auto-scan, Multi-PV Stockfish, eval bar &amp; cloud analysis.</string>
 </resources>

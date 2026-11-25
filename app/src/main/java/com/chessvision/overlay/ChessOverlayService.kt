@@ -28,10 +28,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import com.chessvision.overlay.engine.ChessGameState
 import com.chessvision.overlay.engine.CloudChessApi
+import com.chessvision.overlay.engine.EngineResult
 import com.chessvision.overlay.engine.StockfishEngine
 import com.chessvision.overlay.ui.ArrowOverlayView
 import com.chessvision.overlay.ui.CalibrationOverlayView
@@ -68,14 +70,19 @@ class ChessOverlayService : Service() {
     private var tvBestMove: TextView? = null
     private var tvSubInfo: TextView? = null
     private var btnFlipSide: Button? = null
+    private var btnMinimize: Button? = null
+    private var llButtons: LinearLayout? = null
+    private var isMinimized = false
 
     private lateinit var stockfish: StockfishEngine
     private val gameState = ChessGameState()
+    private val historyStack = ArrayDeque<String>()
     private val recognizer = PieceTemplateRecognizer()
 
     @Volatile private var playingWhite = true
-    @Volatile private var moveTimeMs = 160L
+    @Volatile private var moveTimeMs = 180L
     @Volatile private var onlineMode = true
+    @Volatile private var showExtras = true
     @Volatile private var lockedBoardRect: Rect? = null
     @Volatile private var isBusy = false
     @Volatile private var gotFirstFrame = false
@@ -96,6 +103,8 @@ class ChessOverlayService : Service() {
         stockfish = StockfishEngine(this)
         readDisplayMetrics()
         loadSavedBoardRect()
+        // Auto-load saved piece theme from previous session for instant mid-game scanning!
+        recognizer.loadTemplates(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -103,8 +112,9 @@ class ChessOverlayService : Service() {
             ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
             ACTION_START -> {
                 playingWhite = intent.getBooleanExtra(EXTRA_PLAYING_WHITE, true)
-                moveTimeMs = intent.getLongExtra(EXTRA_MOVE_TIME_MS, 160L)
+                moveTimeMs = intent.getLongExtra(EXTRA_MOVE_TIME_MS, 180L)
                 onlineMode = intent.getBooleanExtra(EXTRA_ONLINE_MODE, true)
+                showExtras = intent.getBooleanExtra(EXTRA_SHOW_EXTRAS, true)
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val resultData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -166,16 +176,26 @@ class ChessOverlayService : Service() {
             val pillParams = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT
-            ).apply { gravity = Gravity.TOP or Gravity.START; x = 16; y = 140 }
+            ).apply { gravity = Gravity.TOP or Gravity.START; x = 14; y = 136 }
 
             tvDragHandle = pill.findViewById(R.id.tvDragHandle)
             tvBestMove = pill.findViewById(R.id.tvBestMove)
             tvSubInfo = pill.findViewById(R.id.tvSubInfo)
             btnFlipSide = pill.findViewById(R.id.btnFlipSide)
+            btnMinimize = pill.findViewById(R.id.btnMinimize)
+            llButtons = pill.findViewById(R.id.llButtons)
             btnFlipSide?.text = if (playingWhite) "W" else "B"
 
             tvBestMove?.setOnClickListener { serviceScope.launch { forceFullScanAndAnalyze() } }
             pill.findViewById<Button>(R.id.btnScanNow).setOnClickListener { serviceScope.launch { forceFullScanAndAnalyze() } }
+            pill.findViewById<Button>(R.id.btnUndo).setOnClickListener { undoLastPosition() }
+
+            btnMinimize?.setOnClickListener {
+                isMinimized = !isMinimized
+                llButtons?.visibility = if (isMinimized) View.GONE else View.VISIBLE
+                tvSubInfo?.visibility = if (isMinimized) View.GONE else View.VISIBLE
+                btnMinimize?.text = if (isMinimized) "+" else "-"
+            }
 
             var ix = 0; var iy = 0; var tx = 0f; var ty = 0f
             tvDragHandle?.setOnTouchListener { _, event ->
@@ -251,35 +271,48 @@ class ChessOverlayService : Service() {
         captureLoopJob?.cancel()
         captureLoopJob = serviceScope.launch {
             withContext(Dispatchers.Main) { tvBestMove?.text = "INIT..." }
-            stockfish.start(threads = 1, hashMb = 16)
+            stockfish.start(threads = 2, hashMb = 32)
             withContext(Dispatchers.Main) {
-                tvBestMove?.text = "TAP NEW"
-                tvSubInfo?.text = if (onlineMode) "Online Cloud + Stockfish ready" else "Offline Stockfish ready"
+                tvBestMove?.text = "AUTO..."
+                tvSubInfo?.text = if (recognizer.isTrained) "Saved theme loaded • Auto-live active" else "Open any new chess game to auto-learn"
             }
 
+            var liveAuditCounter = 0
             while (isActive) {
                 delay(110L)
-                if (calibrationView != null || isBusy || !recognizer.isTrained) continue
+                if (calibrationView != null || isBusy) continue
                 val snap = latestSnap ?: continue
+
+                if (!recognizer.isTrained) {
+                    if (recognizer.looksLikeStartingBoard(snap)) resetGameAndLearn()
+                    continue
+                }
+
                 val prev = lastMotionSnap
                 lastMotionSnap = snap
+                val frameStep = if (prev != null) recognizer.maxMotion(prev, snap) else 0f
 
                 val ref = lastObservedSnap
                 if (ref == null) { lastObservedSnap = snap; continue }
 
                 val deltaFromRef = recognizer.maxMotion(ref, snap)
-                val frameStep = if (prev != null) recognizer.maxMotion(prev, snap) else 0f
-
-                if (deltaFromRef > 9.5f) {
+                if (deltaFromRef > 8.0f) {
                     sawBoardChange = true
-                    if (frameStep > 7.0f) quietTicks = 0 else quietTicks++
+                    if (frameStep > 6.5f) quietTicks = 0 else quietTicks++
                 } else if (sawBoardChange) {
                     quietTicks++
                 }
 
-                if (sawBoardChange && quietTicks >= 2) {
+                liveAuditCounter++
+                val auditTriggered = if (!sawBoardChange && liveAuditCounter >= 4 && frameStep < 5.0f) {
+                    liveAuditCounter = 0
+                    recognizer.hasBoardChangedVisually(snap, gameState.board)
+                } else false
+
+                if ((sawBoardChange && quietTicks >= 2) || auditTriggered) {
                     sawBoardChange = false
                     quietTicks = 0
+                    liveAuditCounter = 0
                     recognizeCleanBoardAndAnalyze(forceDirect = false)
                 }
             }
@@ -287,10 +320,29 @@ class ChessOverlayService : Service() {
     }
 
     private suspend fun captureCleanSnapshot(): BoardSnapshot? {
+        val currentSnap = latestSnap
+        if (arrowView?.hasVisibleArrow != true) return currentSnap
+        val beforeSnap = currentSnap
         withContext(Dispatchers.Main) { arrowView?.setHiddenForCapture(true) }
-        latestSnap = null
-        delay(95L)
-        return latestSnap
+        delay(90L)
+        return latestSnap ?: beforeSnap
+    }
+
+    private fun pushHistory() {
+        historyStack.addLast(gameState.toFen())
+        if (historyStack.size > 40) historyStack.removeFirst()
+    }
+
+    private fun undoLastPosition() {
+        serviceScope.launch {
+            if (isBusy || historyStack.isEmpty()) return@launch
+            isBusy = true
+            try {
+                val prevFen = historyStack.removeLast()
+                gameState.loadFromFen(prevFen)
+                analyzeCurrentPosition(latestSnap)
+            } finally { isBusy = false }
+        }
     }
 
     private suspend fun recognizeCleanBoardAndAnalyze(forceDirect: Boolean) {
@@ -304,33 +356,37 @@ class ChessOverlayService : Service() {
             }
 
             if (forceDirect && recognizer.isTrained) {
+                pushHistory()
                 val directBoard = recognizer.recognizeFullBoard(clean)
                 gameState.setFromRecognizedBoard(directBoard, playingWhite)
-                analyzeCurrentPosition()
+                analyzeCurrentPosition(clean)
             } else {
                 when (val update = recognizer.resolveBoardUpdate(clean, gameState, playingWhite)) {
                     is BoardUpdateResult.Moves -> {
+                        pushHistory()
                         for (m in update.moves) gameState.applyMove(m)
                         if (gameState.whiteToMove == playingWhite) {
-                            analyzeCurrentPosition()
+                            analyzeCurrentPosition(clean)
                         } else {
                             withContext(Dispatchers.Main) {
-                                arrowView?.updateOverlay(lockedBoardRect, null, playingWhite)
+                                arrowView?.updateOverlay(lockedBoardRect, null, playingWhite, extras = showExtras)
+                                tvBestMove?.setTextColor(Color.parseColor("#94A3B8"))
                                 tvBestMove?.text = "WAIT..."
                                 tvSubInfo?.text = "Opponent turn..."
                             }
                         }
                     }
                     is BoardUpdateResult.FullResync -> {
+                        pushHistory()
                         gameState.setFromRecognizedBoard(update.board, playingWhite)
-                        analyzeCurrentPosition()
+                        analyzeCurrentPosition(clean)
                     }
                     is BoardUpdateResult.NoChange -> {
                         withContext(Dispatchers.Main) { arrowView?.setHiddenForCapture(false) }
                     }
                 }
             }
-            delay(100L)
+            delay(95L)
             lastObservedSnap = latestSnap ?: clean
             lastMotionSnap = lastObservedSnap
         } finally { isBusy = false }
@@ -341,44 +397,65 @@ class ChessOverlayService : Service() {
         recognizeCleanBoardAndAnalyze(forceDirect = true)
     }
 
-    /**
-     * Runs Online Cloud Eval / Syzygy Tablebase / Opening Explorer IN PARALLEL with Local Stockfish.
-     * Prefers Tablebase (solved) or Cloud Eval (depth 35-60+), falling back instantaneously to Local Stockfish!
-     */
-    private suspend fun analyzeCurrentPosition() {
-        withContext(Dispatchers.Main) { tvBestMove?.text = "THINK..." }
-        val snapshotState = gameState.copy()
-
-        val result = coroutineScope {
-            val localDeferred = async { stockfish.findBestMove(snapshotState, moveTimeMs) }
-            val cloudDeferred = if (onlineMode) async { CloudChessApi.queryBestAnalysis(snapshotState) } else null
-
+    private suspend fun queryEngines(stateCopy: ChessGameState): EngineResult? {
+        return coroutineScope {
+            val localDeferred = async { stockfish.findBestMove(stateCopy, moveTimeMs) }
+            val cloudDeferred = if (onlineMode) async { CloudChessApi.queryBestAnalysis(stateCopy) } else null
             val cloudRes = cloudDeferred?.await()
             val localRes = localDeferred.await()
 
             when {
                 cloudRes != null && (cloudRes.engineTag == "TB" || cloudRes.engineTag == "CLD") -> cloudRes
                 localRes != null && cloudRes != null && cloudRes.engineTag == "BK" -> {
-                    // Combine Stockfish's exact move with Opening Explorer's opening name
-                    localRes.copy(
-                        altMove = cloudRes.bestMove.takeIf { it != localRes.bestMove },
-                        detailText = "${cloudRes.detailText} • ${localRes.detailText}"
-                    )
+                    localRes.copy(detailText = "${cloudRes.detailText} • ${localRes.detailText}")
                 }
                 else -> localRes ?: cloudRes
             }
         }
+    }
+
+    private suspend fun analyzeCurrentPosition(cleanSnap: BoardSnapshot?) {
+        withContext(Dispatchers.Main) {
+            tvBestMove?.setTextColor(Color.parseColor("#FBBF24"))
+            tvBestMove?.text = "THINK..."
+        }
+        var result = queryEngines(gameState.copy())
+
+        if (result != null && cleanSnap != null && recognizer.isTrained && result.bestMove.length >= 4) {
+            val fc = result.bestMove[0] - 'a'
+            val fr = '8' - result.bestMove[1]
+            val fromSq = fr * 8 + fc
+            if (fromSq in 0..63 && !recognizer.isSquareOwnedBy(cleanSnap, fromSq, playingWhite)) {
+                val directBoard = recognizer.recognizeFullBoard(cleanSnap)
+                gameState.setFromRecognizedBoard(directBoard, playingWhite)
+                result = queryEngines(gameState.copy())
+            }
+        }
 
         val rect = lockedBoardRect
+        val readableMove = result?.let { gameState.formatUciReadable(it.bestMove) } ?: ""
         withContext(Dispatchers.Main) {
             if (result != null) {
-                tvBestMove?.text = if (result.evalText.isNotEmpty()) "${result.engineTag}:${result.bestMove} ${result.evalText}" else "${result.engineTag}:${result.bestMove}"
-                tvSubInfo?.text = result.detailText.ifEmpty { "Ready" }
-                arrowView?.updateOverlay(rect, result.bestMove, playingWhite, result.altMove)
+                // Color-code winning mate (gold), danger (red), normal advantage (emerald)
+                val myCp = if (playingWhite) result.cpWhite else -result.cpWhite
+                val moveColor = when {
+                    result.evalText.startsWith("M") || result.evalText.startsWith("WIN") -> "#FBBF24"
+                    result.evalText.startsWith("-M") || myCp <= -280 -> "#F87171"
+                    else -> "#10B981"
+                }
+                tvBestMove?.setTextColor(Color.parseColor(moveColor))
+                tvBestMove?.text = if (result.evalText.isNotEmpty()) {
+                    "${result.engineTag}:$readableMove ${result.evalText}"
+                } else {
+                    "${result.engineTag}:$readableMove"
+                }
+                tvSubInfo?.text = result.detailText.ifEmpty { "Green=#1 • Blue=#2 • Red=Opp" }
+                arrowView?.updateOverlay(rect, result.bestMove, playingWhite, result.altMove, result.oppReply, result.cpWhite, showExtras)
             } else {
+                tvBestMove?.setTextColor(Color.parseColor("#94A3B8"))
                 tvBestMove?.text = "NO MOVE"
                 tvSubInfo?.text = "Tap Scan to re-read board"
-                arrowView?.updateOverlay(rect, null, playingWhite)
+                arrowView?.updateOverlay(rect, null, playingWhite, extras = showExtras)
             }
         }
     }
@@ -388,25 +465,28 @@ class ChessOverlayService : Service() {
             isBusy = true
             try {
                 gameState.reset()
+                historyStack.clear()
                 sawBoardChange = false
                 quietTicks = 0
                 withContext(Dispatchers.Main) {
-                    arrowView?.updateOverlay(lockedBoardRect, null, playingWhite)
+                    arrowView?.updateOverlay(lockedBoardRect, null, playingWhite, extras = showExtras)
+                    tvBestMove?.setTextColor(Color.parseColor("#38BDF8"))
                     tvBestMove?.text = "LEARN..."
-                    tvSubInfo?.text = "Learning all 12 piece shapes..."
+                    tvSubInfo?.text = "Learning & saving piece theme..."
                 }
                 delay(110L)
                 val clean = latestSnap
-                if (clean != null) recognizer.learnFromStartingPosition(clean)
+                if (clean != null) recognizer.learnFromStartingPosition(clean, applicationContext)
                 if (playingWhite) {
-                    analyzeCurrentPosition()
+                    analyzeCurrentPosition(clean)
                 } else {
                     withContext(Dispatchers.Main) {
+                        tvBestMove?.setTextColor(Color.parseColor("#94A3B8"))
                         tvBestMove?.text = "WAIT..."
-                        tvSubInfo?.text = "Learned theme! Waiting for White..."
+                        tvSubInfo?.text = "Theme saved! Waiting for White..."
                     }
                 }
-                delay(100L)
+                delay(95L)
                 lastObservedSnap = latestSnap ?: clean
                 lastMotionSnap = lastObservedSnap
             } finally { isBusy = false }
@@ -451,6 +531,7 @@ class ChessOverlayService : Service() {
         const val EXTRA_PLAYING_WHITE = "playing_white"
         const val EXTRA_MOVE_TIME_MS = "move_time_ms"
         const val EXTRA_ONLINE_MODE = "online_mode"
+        const val EXTRA_SHOW_EXTRAS = "show_extras"
         private const val NOTIF_ID = 1042
         private const val PREFS_NAME = "chessvision_prefs"
     }

@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rgSide: RadioGroup
     private lateinit var rgSpeed: RadioGroup
     private lateinit var cbOnlineMode: CheckBox
+    private lateinit var cbShowEvalBar: CheckBox
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -46,9 +47,9 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val playingWhite = rgSide.checkedRadioButtonId == R.id.rbWhite
             val moveTimeMs = when (rgSpeed.checkedRadioButtonId) {
-                R.id.rbUltraFast -> 80L
-                R.id.rbStrong -> 350L
-                else -> 160L
+                R.id.rbUltraFast -> 90L
+                R.id.rbStrong -> 400L
+                else -> 180L
             }
             val serviceIntent = Intent(this, ChessOverlayService::class.java).apply {
                 action = ChessOverlayService.ACTION_START
@@ -57,9 +58,10 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ChessOverlayService.EXTRA_PLAYING_WHITE, playingWhite)
                 putExtra(ChessOverlayService.EXTRA_MOVE_TIME_MS, moveTimeMs)
                 putExtra(ChessOverlayService.EXTRA_ONLINE_MODE, cbOnlineMode.isChecked)
+                putExtra(ChessOverlayService.EXTRA_SHOW_EXTRAS, cbShowEvalBar.isChecked)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            tvStatus.text = "Status: Overlay running! Open your chess app."
+            tvStatus.text = "Status: Pro Overlay running! Open your chess app."
         } else {
             tvStatus.text = "Status: Screen capture permission denied."
         }
@@ -74,6 +76,7 @@ class MainActivity : AppCompatActivity() {
         rgSide = findViewById(R.id.rgSide)
         rgSpeed = findViewById(R.id.rgSpeed)
         cbOnlineMode = findViewById(R.id.cbOnlineMode)
+        cbShowEvalBar = findViewById(R.id.cbShowEvalBar)
 
         runEngineSelfTest()
 
@@ -87,11 +90,7 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnOverlayPerm).setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")
-                )
-                startActivity(intent)
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             } else {
                 Toast.makeText(this, "Overlay permission already granted!", Toast.LENGTH_SHORT).show()
             }
@@ -104,9 +103,7 @@ class MainActivity : AppCompatActivity() {
             }
             val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                projectionManager.createScreenCaptureIntent(
-                    MediaProjectionConfig.createConfigForDefaultDisplay()
-                )
+                projectionManager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
             } else {
                 projectionManager.createScreenCaptureIntent()
             }
@@ -114,10 +111,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnStopOverlay).setOnClickListener {
-            val stopIntent = Intent(this, ChessOverlayService::class.java).apply {
-                action = ChessOverlayService.ACTION_STOP
-            }
-            startService(stopIntent)
+            startService(Intent(this, ChessOverlayService::class.java).apply { action = ChessOverlayService.ACTION_STOP })
             tvStatus.text = "Status: Stopped"
         }
     }
@@ -125,9 +119,9 @@ class MainActivity : AppCompatActivity() {
     private fun runEngineSelfTest() {
         CoroutineScope(Dispatchers.IO).launch {
             val probe = StockfishEngine(applicationContext)
-            probe.start(threads = 1, hashMb = 16)
+            probe.start(threads = 2, hashMb = 32)
             val state = ChessGameState()
-            val sfRes = probe.findBestMove(state, 80L)
+            val sfRes = probe.findBestMove(state, 90L)
             val isSf = !probe.usingFallback && sfRes?.engineTag == "SF"
             val info = probe.diagnosticMessage
             probe.stop()
@@ -149,10 +143,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (Settings.canDrawOverlays(this)) {
-            tvStatus.text = "Status: Overlay permission ready"
-        } else {
-            tvStatus.text = "Status: Grant Draw Over Apps permission first"
-        }
+        tvStatus.text = if (Settings.canDrawOverlays(this)) "Status: Overlay permission ready" else "Status: Grant Draw Over Apps permission first"
     }
 }

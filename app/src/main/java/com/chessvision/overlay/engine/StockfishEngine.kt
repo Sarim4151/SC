@@ -17,7 +17,9 @@ data class EngineResult(
     val bestMove: String,
     val evalText: String,
     val engineTag: String = "SF",
+    val cpWhite: Int = 0,
     val altMove: String? = null,
+    val oppReply: String? = null,
     val detailText: String = ""
 )
 
@@ -33,14 +35,19 @@ class StockfishEngine(private val context: Context) {
         private set
     @Volatile var diagnosticMessage = "not tested"
         private set
-    @Volatile private var lastGoLine = ""
 
-    suspend fun start(threads: Int = 1, hashMb: Int = 16): Boolean = withContext(Dispatchers.IO) {
+    // Fast LRU cache for instant 0ms lookups on repeated positions
+    private val fenCache = object : LinkedHashMap<String, EngineResult>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, EngineResult>?): Boolean = size > 48
+    }
+
+    suspend fun start(threads: Int = 2, hashMb: Int = 32): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (isReady && process?.isAlive == true) return@withLock true
-            val ok = withTimeoutOrNull(6000L) { startNativeStockfish(threads, hashMb) } ?: run {
-                diagnosticMessage = "timeout starting Stockfish"
-                false
+            var ok = withTimeoutOrNull(5000L) { startNativeStockfish(threads, hashMb) } ?: false
+            if (!ok && threads > 1) {
+                stopInternal()
+                ok = withTimeoutOrNull(5000L) { startNativeStockfish(1, 16) } ?: false
             }
             if (!ok) { stopInternal(); usingFallback = true } else { usingFallback = false }
             true
@@ -66,16 +73,13 @@ class StockfishEngine(private val context: Context) {
 
             sendRaw("uci")
             val (uciOk, uciLog) = waitForToken("uciok")
-            if (!uciOk) {
-                val exitCode = try { proc.exitValue() } catch (_: Exception) { -999 }
-                diagnosticMessage = "uci exit=$exitCode"
-                return false
-            }
+            if (!uciOk) { diagnosticMessage = "uci failed"; return false }
             sendRaw("setoption name Threads value $threads")
             sendRaw("setoption name Hash value $hashMb")
+            sendRaw("setoption name MultiPV value 2")
             sendRaw("isready")
             val (readyOk, _) = waitForToken("readyok")
-            if (!readyOk) { diagnosticMessage = "ready fail"; return false }
+            if (!readyOk) { diagnosticMessage = "ready failed"; return false }
             isReady = true
             diagnosticMessage = uciLog.lines().firstOrNull { it.startsWith("id name ") }?.removePrefix("id name ") ?: "ARM64"
             true
@@ -86,50 +90,80 @@ class StockfishEngine(private val context: Context) {
         }
     }
 
-    suspend fun findBestMove(state: ChessGameState, moveTimeMs: Long = 160L): EngineResult? = withContext(Dispatchers.IO) {
+    suspend fun findBestMove(state: ChessGameState, moveTimeMs: Long = 180L): EngineResult? = withContext(Dispatchers.IO) {
         mutex.withLock {
+            val fen = state.toFen()
+            fenCache[fen]?.let { return@withLock it }
+
             if (!isReady && !usingFallback) {
-                val ok = withTimeoutOrNull(6000L) { startNativeStockfish(1, 16) } ?: false
+                val ok = withTimeoutOrNull(5000L) { startNativeStockfish(1, 16) } ?: false
                 if (!ok) { stopInternal(); usingFallback = true }
             }
             if (isReady && process?.isAlive == true && !usingFallback) {
-                val fen = state.toFen()
-                val nativeResult = withTimeoutOrNull(moveTimeMs + 3500L) { queryNativeStockfish(fen, moveTimeMs) }
-                if (nativeResult != null) return@withLock nativeResult
-                diagnosticMessage = "go failed (last=$lastGoLine)"
+                val nativeResult = withTimeoutOrNull(moveTimeMs + 3500L) {
+                    queryNativeStockfish(fen, state.whiteToMove, moveTimeMs)
+                }
+                if (nativeResult != null) {
+                    fenCache[fen] = nativeResult
+                    return@withLock nativeResult
+                }
                 stopInternal()
                 usingFallback = true
             }
-            return@withLock FastChessEngine.findBestMove(state, moveTimeMs)
+            val fb = FastChessEngine.findBestMove(state, moveTimeMs)
+            if (fb != null) fenCache[fen] = fb
+            return@withLock fb
         }
     }
 
-    private fun queryNativeStockfish(fen: String, moveTimeMs: Long): EngineResult? {
+    private fun queryNativeStockfish(fen: String, whiteToMove: Boolean, moveTimeMs: Long): EngineResult? {
         return try {
             sendRaw("position fen $fen")
             sendRaw("go movetime $moveTimeMs")
             var latestEval = ""
-            var latestPv = ""
+            var latestCpWhite = 0
+            var pv1Moves: List<String> = emptyList()
+            var pv2Move: String? = null
             var latestDepth = ""
+            val sideSign = if (whiteToMove) 1 else -1
+
             while (true) {
                 val line = reader?.readLine() ?: return null
-                lastGoLine = line.take(80)
                 if (line.startsWith("info") && line.contains(" score ")) {
-                    latestEval = parseScore(line)
-                    val dIdx = line.indexOf("depth ")
-                    if (dIdx != -1) {
-                        latestDepth = "d" + line.substring(dIdx + 6).substringBefore(" ")
-                    }
+                    val isPv2 = line.contains(" multipv 2 ")
                     val pvIdx = line.indexOf(" pv ")
-                    if (pvIdx != -1) {
-                        latestPv = line.substring(pvIdx + 4).trim().split(" ").take(4).joinToString(" ")
+                    if (isPv2) {
+                        if (pvIdx != -1) {
+                            pv2Move = line.substring(pvIdx + 4).trim().split(" ").firstOrNull()?.takeIf { it.length >= 4 }
+                        }
+                    } else {
+                        val (evalStr, rawCp) = parseScore(line)
+                        latestEval = evalStr
+                        latestCpWhite = rawCp * sideSign
+                        val dIdx = line.indexOf("depth ")
+                        if (dIdx != -1) latestDepth = "d" + line.substring(dIdx + 6).substringBefore(" ")
+                        if (pvIdx != -1) {
+                            pv1Moves = line.substring(pvIdx + 4).trim().split(" ").filter { it.isNotEmpty() }
+                        }
                     }
                 }
                 if (line.startsWith("bestmove ")) {
-                    val move = line.split(" ").getOrNull(1).orEmpty()
-                    val detail = if (latestDepth.isNotEmpty() && latestPv.isNotEmpty()) "$latestDepth: $latestPv" else latestPv
+                    val parts = line.split(" ")
+                    val move = parts.getOrNull(1).orEmpty()
+                    val ponder = parts.getOrNull(3)?.takeIf { parts.getOrNull(2) == "ponder" && it.length >= 4 }
+                    val oppReply = ponder ?: pv1Moves.getOrNull(1)?.takeIf { it.length >= 4 }
+                    val detail = buildString {
+                        if (oppReply != null) append("Opp: $oppReply")
+                        if (latestDepth.isNotEmpty()) {
+                            if (isNotEmpty()) append(" • ")
+                            append(latestDepth)
+                        }
+                        if (pv2Move != null && pv2Move != move) {
+                            append(" • Alt: $pv2Move")
+                        }
+                    }
                     return if (move.length >= 4 && move != "(none)") {
-                        EngineResult(move, latestEval, "SF", null, detail)
+                        EngineResult(move, latestEval, "SF", latestCpWhite, pv2Move, oppReply, detail)
                     } else null
                 }
             }
@@ -159,16 +193,19 @@ class StockfishEngine(private val context: Context) {
         }
     }
 
-    private fun parseScore(infoLine: String): String {
+    private fun parseScore(infoLine: String): Pair<String, Int> {
         val tokens = infoLine.split(" ")
         val idx = tokens.indexOf("score")
-        if (idx == -1 || idx + 2 >= tokens.size) return ""
+        if (idx == -1 || idx + 2 >= tokens.size) return "" to 0
         val type = tokens[idx + 1]
-        val value = tokens[idx + 2].toIntOrNull() ?: return ""
+        val value = tokens[idx + 2].toIntOrNull() ?: return "" to 0
         return when (type) {
-            "mate" -> if (value > 0) "M$value" else "-M${-value}"
-            "cp" -> { val p = value / 100.0; if (p >= 0) String.format("+%.1f", p) else String.format("%.1f", p) }
-            else -> ""
+            "mate" -> (if (value > 0) "M$value" else "-M${-value}") to (if (value > 0) 2000 else -2000)
+            "cp" -> {
+                val p = value / 100.0
+                (if (p >= 0) String.format("+%.1f", p) else String.format("%.1f", p)) to value
+            }
+            else -> "" to 0
         }
     }
 
