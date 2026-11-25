@@ -144,18 +144,34 @@ jobs:
             sha256sum "$apk"
           done
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; updating its metadata."
-            gh release edit "$TAG" --title "Android Debug Build #${GITHUB_RUN_NUMBER}" --prerelease
-          else
+          # GitHub's Releases API can intermittently return HTTP 5xx.
+          # Retry create/view/upload operations rather than failing on a transient response.
+          retry() {
+            local attempt=1 max_attempts=6 delay=5
+            until "$@"; do
+              if [ "$attempt" -ge "$max_attempts" ]; then
+                echo "ERROR: Command failed after $attempt attempts: $*"
+                return 1
+              fi
+              echo "Attempt $attempt failed; retrying in ${delay}s..."
+              sleep "$delay"
+              attempt=$((attempt + 1))
+              delay=$((delay * 2))
+            done
+          }
+
+          if ! retry gh release view "$TAG" >/dev/null 2>&1; then
             echo "Creating release $TAG."
-            gh release create "$TAG" --title "Android Debug Build #${GITHUB_RUN_NUMBER}" --notes "Automated Android debug APK build from commit ${GITHUB_SHA}." --prerelease
+            retry gh release create "$TAG" --title "Android Debug Build #${GITHUB_RUN_NUMBER}" --notes "Automated Android debug APK build from commit ${GITHUB_SHA}." --prerelease
+          else
+            echo "Release $TAG already exists; updating its metadata."
+            retry gh release edit "$TAG" --title "Android Debug Build #${GITHUB_RUN_NUMBER}" --prerelease
           fi
 
           for apk in "${APKS[@]}"; do
             echo "Uploading $apk to release $TAG"
-            gh release upload "$TAG" "$apk" --clobber
+            retry gh release upload "$TAG" "$apk" --clobber
           done
 
           echo "Verifying uploaded release assets:"
-          gh release view "$TAG" --json url,assets
+          retry gh release view "$TAG" --json url,assets
