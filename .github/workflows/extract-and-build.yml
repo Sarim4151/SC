@@ -3,7 +3,8 @@ name: Extract project and build APK
 on:
   push:
     paths:
-      - "ChessVisionOverlay-Android.zip"
+      - "ChessVisionOverlay-Android*.zip"
+      - ".github/workflows/extract-and-build.yml"
   workflow_dispatch:
 
 permissions:
@@ -22,16 +23,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -f ChessVisionOverlay-Android.zip ]; then
-            mkdir -p /tmp/chessvision-src
-            unzip -q ChessVisionOverlay-Android.zip -d /tmp/chessvision-src
-            find /tmp/chessvision-src -mindepth 1 -maxdepth 1 ! -name .github -exec cp -a {} . \;
-            rm ChessVisionOverlay-Android.zip
-            git add -A
-            if ! git diff --cached --quiet; then
-              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Extract ChessVisionOverlay Android project [skip ci]"
-              git push
-            fi
+          mapfile -t ZIP_FILES < <(find . -maxdepth 1 -type f -name 'ChessVisionOverlay-Android*.zip' -printf '%f\\n' | sort -V)
+          if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
+            echo "No ChessVisionOverlay-Android*.zip file found in repository root."
+            exit 1
+          fi
+          ZIP_FILE="${ZIP_FILES[-1]}"
+          echo "Extracting: $ZIP_FILE"
+          mkdir -p /tmp/chessvision-src
+          unzip -q "$ZIP_FILE" -d /tmp/chessvision-src
+          find /tmp/chessvision-src -mindepth 1 -maxdepth 1 ! -name .github -exec cp -a {} . \\;
+          rm "$ZIP_FILE"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Extract ChessVisionOverlay Android project [skip ci]"
+            git push
           fi
 
       - name: Set up JDK 17
