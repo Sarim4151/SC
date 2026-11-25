@@ -21,6 +21,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Create a repository secret named REPO_PAT with Contents and Workflows write access.
+          token: ${{ secrets.REPO_PAT }}
       - name: Extract ZIP safely
         env:
           ZIP_PATH: ${{ inputs.zip_path }}
