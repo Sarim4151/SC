@@ -71,9 +71,11 @@ jobs:
                           dst.write(chunk)
                   written += 1
                   print("Extracted:", target.relative_to(repo))
-          print(f"Extraction complete: {written} file(s).")
+          # Remove the source archive only after every extraction step succeeds.
+          archive.unlink()
+          print(f"Extraction complete: {written} file(s). Source ZIP deleted.")
           PY
-      - name: Commit extracted files
+      - name: Commit extracted files and ZIP deletion
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -81,6 +83,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "No changes to commit."
           else
-            git commit -m "Extract ZIP archive"
+            git commit -m "Extract ZIP archive and remove source ZIP"
             git push
           fi
