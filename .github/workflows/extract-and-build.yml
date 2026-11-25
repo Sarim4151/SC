@@ -1,0 +1,81 @@
+name: Extract project and build APK
+
+on:
+  push:
+    paths:
+      - "ChessVisionOverlay-Android.zip"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Extract uploaded project ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f ChessVisionOverlay-Android.zip ]; then
+            mkdir -p /tmp/chessvision-src
+            unzip -q ChessVisionOverlay-Android.zip -d /tmp/chessvision-src
+            find /tmp/chessvision-src -mindepth 1 -maxdepth 1 ! -name .github -exec cp -a {} . \;
+            rm ChessVisionOverlay-Android.zip
+            git add -A
+            if ! git diff --cached --quiet; then
+              git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Extract ChessVisionOverlay Android project [skip ci]"
+              git push
+            fi
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Locate Android NDK and compile Stockfish
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ -z "$NDK_DIR" ]; then
+            NDK_DIR=$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            yes | sdkmanager --licenses >/dev/null || true
+            sdkmanager "ndk;26.3.11579264"
+            NDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/26.3.11579264"
+          fi
+          TOOLCHAIN_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="$TOOLCHAIN_BIN:$PATH"
+          git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /tmp/Stockfish
+          cd /tmp/Stockfish/src
+          make -j"$(nproc)" net
+          CXX_BIN=$(ls "$TOOLCHAIN_BIN"/aarch64-linux-android2*-clang++ 2>/dev/null | sort -V | head -n 1)
+          test -n "$CXX_BIN"
+          make -j"$(nproc)" build ARCH=armv8 COMP=ndk COMPCXX="$CXX_BIN"
+          llvm-strip stockfish || true
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
+          cp stockfish "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChessVisionOverlay-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
