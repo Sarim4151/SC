@@ -1,0 +1,109 @@
+package com.chessvision.overlay
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.Button
+import android.widget.RadioGroup
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var tvStatus: TextView
+    private lateinit var rgSide: RadioGroup
+    private lateinit var rgSpeed: RadioGroup
+
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* optional on API 33+ */ }
+
+    private val mediaProjectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val playingWhite = rgSide.checkedRadioButtonId == R.id.rbWhite
+            val moveTimeMs = when (rgSpeed.checkedRadioButtonId) {
+                R.id.rbUltraFast -> 80L
+                R.id.rbStrong -> 350L
+                else -> 160L
+            }
+            val serviceIntent = Intent(this, ChessOverlayService::class.java).apply {
+                action = ChessOverlayService.ACTION_START
+                putExtra(ChessOverlayService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(ChessOverlayService.EXTRA_RESULT_DATA, result.data)
+                putExtra(ChessOverlayService.EXTRA_PLAYING_WHITE, playingWhite)
+                putExtra(ChessOverlayService.EXTRA_MOVE_TIME_MS, moveTimeMs)
+            }
+            ContextCompat.startForegroundService(this, serviceIntent)
+            tvStatus.text = "Status: Overlay running! Switch to any chess app."
+        } else {
+            tvStatus.text = "Status: Screen capture permission denied."
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        tvStatus = findViewById(R.id.tvStatus)
+        rgSide = findViewById(R.id.rgSide)
+        rgSpeed = findViewById(R.id.rgSpeed)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+
+        findViewById<Button>(R.id.btnOverlayPerm).setOnClickListener {
+            if (!Settings.canDrawOverlays(this)) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(intent)
+            } else {
+                Toast.makeText(this, "Overlay permission already granted!", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        findViewById<Button>(R.id.btnStartOverlay).setOnClickListener {
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(this, "Please grant Draw Over Apps permission first.", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+        }
+
+        findViewById<Button>(R.id.btnStopOverlay).setOnClickListener {
+            val stopIntent = Intent(this, ChessOverlayService::class.java).apply {
+                action = ChessOverlayService.ACTION_STOP
+            }
+            startService(stopIntent)
+            tvStatus.text = "Status: Stopped"
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (Settings.canDrawOverlays(this)) {
+            tvStatus.text = "Status: Overlay permission ready"
+        } else {
+            tvStatus.text = "Status: Grant Draw Over Apps permission first"
+        }
+    }
+}
