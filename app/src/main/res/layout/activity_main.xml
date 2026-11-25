@@ -14,16 +14,16 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="ChessVision Overlay"
+            android:text="ChessVision Overlay v1.1"
             android:textColor="#F8FAFC"
-            android:textSize="28sp"
+            android:textSize="26sp"
             android:textStyle="bold" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="Real-time on-device chessboard analyzer powered by Stockfish."
+            android:text="Real-time on-device chessboard analyzer with Stockfish + instant built-in fallback engine."
             android:textColor="#94A3B8"
             android:textSize="14sp" />
 
@@ -72,7 +72,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:text="Engine Speed (Stockfish)"
+                android:text="Engine Speed"
                 android:textColor="#E2E8F0"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -156,16 +156,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
             android:lineSpacingExtra="4dp"
-            android:text="Quick Start:\n1. Tap Start Overlay and approve screen capture.\n2. Open any chess app and start a game.\n3. Tap Lock on the floating pill to align the 8x8 frame once (or use Auto).\n4. Tap New Game when a match begins. Moves update automatically in real time."
+            android:text="Quick Start:\n1. Tap Start Overlay and approve screen capture.\n2. Open any chess app and start a game.\n3. Tap Lock on the floating pill to align the green 8x8 frame once.\n4. Tap New when a match starts. Tap the move label anytime to re-calculate."
             android:textColor="#94A3B8"
             android:textSize="13sp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Note: Designed for offline study, analysis, and bot games. Do not use engine assistance in rated online multiplayer matches."
-            android:textColor="#64748B"
-            android:textSize="12sp" />
     </LinearLayout>
 </ScrollView>

@@ -139,19 +139,37 @@ class ChessOverlayService : Service() {
         }
     }
 
+    private fun fullScreenOverlayParams(touchable: Boolean): WindowManager.LayoutParams {
+        val flags = if (touchable) {
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        } else {
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        }
+        return WindowManager.LayoutParams(
+            screenWidth,
+            screenHeight,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            flags,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+    }
+
     private fun setupOverlayViews() {
         if (arrowView == null) {
             val av = ArrowOverlayView(this)
-            val arrowParams = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            )
-            windowManager.addView(av, arrowParams)
+            windowManager.addView(av, fullScreenOverlayParams(touchable = false))
             arrowView = av
         }
 
@@ -173,7 +191,11 @@ class ChessOverlayService : Service() {
             btnFlipSide = pill.findViewById(R.id.btnFlipSide)
             btnFlipSide?.text = if (playingWhite) "W" else "B"
 
-            // Draggable pill
+            // Tap move label anytime to force an immediate best-move calculation
+            tvBestMove?.setOnClickListener {
+                serviceScope.launch { analyzeCurrentPosition() }
+            }
+
             val dragHandle = pill.findViewById<TextView>(R.id.tvDragHandle)
             var initialX = 0
             var initialY = 0
@@ -237,14 +259,7 @@ class ChessOverlayService : Service() {
             removeCalibrationView()
             resetGameAndAnalyze()
         }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        )
-        windowManager.addView(calView, params)
+        windowManager.addView(calView, fullScreenOverlayParams(touchable = true))
         calibrationView = calView
     }
 
@@ -265,7 +280,7 @@ class ChessOverlayService : Service() {
         }, null)
         mediaProjection = proj
 
-        imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
+        imageReader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 3)
         virtualDisplay = proj.createVirtualDisplay(
             "ChessVisionCapture",
             screenWidth,
@@ -281,19 +296,22 @@ class ChessOverlayService : Service() {
     private fun startEngineAndLoop() {
         captureLoopJob?.cancel()
         captureLoopJob = serviceScope.launch {
-            val started = stockfish.start(threads = 2, hashMb = 64)
             withContext(Dispatchers.Main) {
-                tvBestMove?.text = if (started) "SCAN..." else "NO SF"
+                tvBestMove?.text = "INIT..."
             }
-            if (!started) return@launch
+            stockfish.start(threads = 2, hashMb = 64)
 
-            // Initial opening recommendation if playing White
             if (playingWhite) {
                 analyzeCurrentPosition()
+            } else {
+                withContext(Dispatchers.Main) {
+                    val tag = if (stockfish.usingFallback) "AI" else "SF"
+                    tvBestMove?.text = "$tag WAIT"
+                }
             }
 
             while (isActive) {
-                delay(160L)
+                delay(120L)
                 if (calibrationView != null) continue
                 val frame = acquireLatestBitmap() ?: continue
                 try {
@@ -323,7 +341,6 @@ class ChessOverlayService : Service() {
             return
         }
 
-        // If optional LiteRT model is bundled, allow full-board sync; otherwise use ultra-fast delta tracker
         if (!squareAnalyzer.hasBaseline()) {
             if (liteRTClassifier.isAvailable) {
                 liteRTClassifier.classifyBoard(frame, rect, playingWhite)?.let { grid ->
@@ -353,14 +370,23 @@ class ChessOverlayService : Service() {
     }
 
     private suspend fun analyzeCurrentPosition() {
-        val fen = gameState.toFen()
-        val res = stockfish.findBestMove(fen, moveTimeMs)
+        withContext(Dispatchers.Main) {
+            tvBestMove?.text = "THINK..."
+        }
+        val res = stockfish.findBestMove(gameState, moveTimeMs)
         val rect = lockedBoardRect
         withContext(Dispatchers.Main) {
             if (res != null) {
-                val label = if (res.evalText.isNotEmpty()) "${res.bestMove} (${res.evalText})" else res.bestMove
+                val label = if (res.evalText.isNotEmpty()) {
+                    "${res.engineTag}:${res.bestMove} ${res.evalText}"
+                } else {
+                    "${res.engineTag}:${res.bestMove}"
+                }
                 tvBestMove?.text = label
                 arrowView?.updateOverlay(rect, res.bestMove, playingWhite, outline = false)
+            } else {
+                tvBestMove?.text = "NO MOVE"
+                arrowView?.updateOverlay(rect, null, playingWhite, outline = false)
             }
         }
     }
@@ -374,12 +400,13 @@ class ChessOverlayService : Service() {
                 squareAnalyzer.resetBaseline(frame, rect, playingWhite)
                 frame.recycle()
             }
-            withContext(Dispatchers.Main) {
-                arrowView?.updateOverlay(rect, null, playingWhite, outline = false)
-                tvBestMove?.text = if (playingWhite) "THINK..." else "WAIT..."
-            }
             if (playingWhite) {
                 analyzeCurrentPosition()
+            } else {
+                withContext(Dispatchers.Main) {
+                    arrowView?.updateOverlay(rect, null, playingWhite, outline = false)
+                    tvBestMove?.text = "WAIT..."
+                }
             }
         }
     }

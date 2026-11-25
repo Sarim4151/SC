@@ -12,10 +12,6 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
-/**
- * Full-screen click-through transparent Canvas that renders the recommended move arrow,
- * source/target square highlights, and subtle board lock indicator.
- */
 class ArrowOverlayView(context: Context) : View(context) {
 
     private var boardRect: Rect? = null
@@ -24,17 +20,17 @@ class ArrowOverlayView(context: Context) : View(context) {
     private var showBoardOutline: Boolean = false
 
     private val squareHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(85, 16, 185, 129)
+        color = Color.argb(95, 16, 185, 129)
         style = Paint.Style.FILL
     }
 
     private val targetHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(115, 52, 211, 153)
+        color = Color.argb(125, 52, 211, 153)
         style = Paint.Style.FILL
     }
 
     private val arrowLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(230, 16, 185, 129)
+        color = Color.argb(235, 16, 185, 129)
         style = Paint.Style.STROKE
         strokeWidth = 18f
         strokeCap = Paint.Cap.ROUND
@@ -46,9 +42,9 @@ class ArrowOverlayView(context: Context) : View(context) {
     }
 
     private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(120, 16, 185, 129)
+        color = Color.argb(130, 16, 185, 129)
         style = Paint.Style.STROKE
-        strokeWidth = 3f
+        strokeWidth = 4f
     }
 
     fun updateOverlay(rect: Rect?, moveUci: String?, isWhite: Boolean, outline: Boolean = false) {
@@ -106,7 +102,7 @@ class ArrowOverlayView(context: Context) : View(context) {
         val endY = toRect.centerY()
 
         val angle = atan2((endY - startY).toDouble(), (endX - startX).toDouble())
-        val headLen = (sqW * 0.42f).coerceIn(24f, 48f)
+        val headLen = (sqW * 0.44f).coerceIn(24f, 50f)
         val lineEndX = endX - (headLen * 0.65 * cos(angle)).toFloat()
         val lineEndY = endY - (headLen * 0.65 * sin(angle)).toFloat()
 

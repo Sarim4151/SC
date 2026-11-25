@@ -11,11 +11,6 @@ import java.nio.ByteOrder
 import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
 
-/**
- * Optional on-device LiteRT 13-class 64-square batch classifier.
- * If app/src/main/assets/chess_pieces.tflite is present, this enables full mid-game board
- * scanning from any arbitrary position in ~15-25 ms.
- */
 class LiteRTPieceClassifier(private val context: Context) {
 
     private var interpreter: Interpreter? = null
@@ -27,13 +22,10 @@ class LiteRTPieceClassifier(private val context: Context) {
     init {
         try {
             val buffer = loadModelFile(MODEL_FILE)
-            val options = Interpreter.Options().apply {
-                numThreads = 4
-            }
+            val options = Interpreter.Options().apply { numThreads = 4 }
             interpreter = Interpreter(buffer, options)
             Log.i(TAG, "Loaded optional LiteRT piece classifier: $MODEL_FILE")
         } catch (_: Exception) {
-            // Model not bundled yet; hybrid move-delta tracker handles real-time play automatically.
             interpreter = null
         }
     }

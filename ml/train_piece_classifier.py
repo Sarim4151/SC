@@ -1,11 +1,6 @@
 """
 Optional script to train a fast 13-class MobileNetV3-Small chess piece classifier
 and export it to LiteRT (.tflite) for arbitrary mid-game board scanning.
-
-Usage:
-  1. Prepare dataset folders: dataset/train/{empty,wP,wN,wB,wR,wQ,wK,bP,bN,bB,bR,bQ,bK}
-  2. Run: python train_piece_classifier.py
-  3. Copy chess_pieces.tflite into app/src/main/assets/chess_pieces.tflite
 """
 
 import tensorflow as tf

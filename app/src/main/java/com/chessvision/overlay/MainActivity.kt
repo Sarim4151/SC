@@ -26,7 +26,7 @@ class MainActivity : AppCompatActivity() {
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* optional on API 33+ */ }
+    ) { }
 
     private val mediaProjectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -46,7 +46,7 @@ class MainActivity : AppCompatActivity() {
                 putExtra(ChessOverlayService.EXTRA_MOVE_TIME_MS, moveTimeMs)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
-            tvStatus.text = "Status: Overlay running! Switch to any chess app."
+            tvStatus.text = "Status: Overlay running! Open any chess app."
         } else {
             tvStatus.text = "Status: Screen capture permission denied."
         }

@@ -9,10 +9,6 @@ import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
 
-/**
- * Interactive 8x8 alignment frame allowing 1-tap board locking on ANY chess app or theme.
- * Drag inside to move; drag the bottom-right corner handle to resize.
- */
 class CalibrationOverlayView(
     context: Context,
     initialRect: Rect,
@@ -65,14 +61,12 @@ class CalibrationOverlayView(
             canvas.drawLine(frame.left.toFloat(), frame.top + i * sqH, frame.right.toFloat(), frame.top + i * sqH, gridPaint)
         }
 
-        // Bottom-right resize handle
-        canvas.drawCircle(frame.right.toFloat(), frame.bottom.toFloat(), 28f, handlePaint)
+        canvas.drawCircle(frame.right.toFloat(), frame.bottom.toFloat(), 32f, handlePaint)
 
-        // Confirm button below or above frame
-        val btnW = 420
+        val btnW = 440
         val btnH = 110
         val btnLeft = (width - btnW) / 2
-        val btnTop = if (frame.bottom + btnH + 40 < height) frame.bottom + 36 else (frame.top - btnH - 36).coerceAtLeast(40)
+        val btnTop = if (frame.bottom + btnH + 40 < height) frame.bottom + 36 else (frame.top - btnH - 36).coerceAtLeast(80)
         confirmBtn.set(btnLeft, btnTop, btnLeft + btnW, btnTop + btnH)
         canvas.drawRoundRect(
             confirmBtn.left.toFloat(), confirmBtn.top.toFloat(),
@@ -91,7 +85,7 @@ class CalibrationOverlayView(
                     onConfirm(Rect(frame))
                     return true
                 }
-                if (abs(x - frame.right) < 60 && abs(y - frame.bottom) < 60) {
+                if (abs(x - frame.right) < 70 && abs(y - frame.bottom) < 70) {
                     draggingResize = true
                 } else if (frame.contains(x.toInt(), y.toInt())) {
                     draggingMove = true

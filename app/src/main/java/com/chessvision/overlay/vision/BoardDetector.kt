@@ -6,10 +6,6 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-/**
- * Pure-Kotlin ultra-fast chessboard detector (~8-15 ms on mobile CPUs).
- * Finds the dominant square 8x8 grid region using horizontal & vertical edge periodicity.
- */
 object BoardDetector {
 
     fun detectBoard(bitmap: Bitmap): Rect? {
@@ -17,7 +13,6 @@ object BoardDetector {
         val h = bitmap.height
         if (w < 200 || h < 200) return null
 
-        // Downscale to width ~240px for speed
         val scale = w / 240f
         val sw = 240
         val sh = (h / scale).toInt().coerceAtLeast(100)
@@ -26,22 +21,6 @@ object BoardDetector {
         small.getPixels(pixels, 0, sw, 0, 0, sw, sh)
         small.recycle()
 
-        // Compute row-wise horizontal edge energy to find the vertical span of the board
-        val rowEnergy = FloatArray(sh)
-        for (y in 1 until sh - 1) {
-            var sum = 0f
-            val rowOff = y * sw
-            for (x in 1 until sw - 1) {
-                val p1 = luma(pixels[rowOff + x])
-                val p2 = luma(pixels[rowOff + x + 1])
-                val p3 = luma(pixels[(y + 1) * sw + x])
-                sum += abs(p1 - p2) + abs(p1 - p3)
-            }
-            rowEnergy[y] = sum / sw
-        }
-
-        // Most mobile chess apps place a full-width (or near-full-width) square board centered horizontally.
-        // Slide a square window of size S (from 75% to 100% of screen width) to maximize periodic 8x8 border contrast.
         var bestScore = -1f
         var bestRect: Rect? = null
 
@@ -67,7 +46,7 @@ object BoardDetector {
             }
         }
 
-        return if (bestScore > 14f) bestRect else null
+        return if (bestScore > 12f) bestRect else null
     }
 
     private fun scoreGrid(pixels: IntArray, sw: Int, left: Int, top: Int, size: Int): Float {
@@ -75,7 +54,6 @@ object BoardDetector {
         var borderContrast = 0f
         var count = 0
 
-        // Check alternating light/dark contrast across 7 internal horizontal & vertical grid lines
         for (i in 1..7) {
             val gx = (left + i * sq).toInt()
             val gy = (top + i * sq).toInt()
