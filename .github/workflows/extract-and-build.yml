@@ -33,61 +33,42 @@ jobs:
           import shutil, tempfile, zipfile
 
           repo = Path.cwd()
-          candidates = [
-              p for p in repo.rglob("*")
-              if p.is_file() and p.suffix.lower() == ".zip"
-              and ".git" not in p.parts and ".github" not in p.parts
-          ]
-
+          candidates = [p for p in repo.rglob('*') if p.is_file() and p.suffix.lower() == '.zip' and '.git' not in p.parts and '.github' not in p.parts]
           if not candidates:
-              if not ((repo / "settings.gradle").exists() or (repo / "settings.gradle.kts").exists()):
-                  raise SystemExit("ERROR: No ZIP archive found and no Gradle project exists.")
-              print("No ZIP found; using the existing Gradle project.")
+              if not ((repo / 'settings.gradle').exists() or (repo / 'settings.gradle.kts').exists()):
+                  raise SystemExit('ERROR: No ZIP archive found and no Gradle project exists.')
+              print('No ZIP found; using existing Gradle project.')
           else:
               archive = max(candidates, key=lambda p: (p.stat().st_mtime_ns, str(p)))
-              print(f"Selected ZIP: {archive.relative_to(repo)}")
+              print(f'Selected ZIP: {archive.relative_to(repo)}')
               if not zipfile.is_zipfile(archive):
-                  raise SystemExit(f"ERROR: Invalid ZIP archive: {archive.name}")
-
-              temp = Path(tempfile.mkdtemp(prefix="android-project-"))
+                  raise SystemExit(f'ERROR: Invalid ZIP archive: {archive.name}')
+              temp = Path(tempfile.mkdtemp(prefix='android-project-'))
               with zipfile.ZipFile(archive) as zf:
                   bad = zf.testzip()
                   if bad:
-                      raise SystemExit(f"ERROR: ZIP integrity failure: {bad}")
+                      raise SystemExit(f'ERROR: ZIP integrity failure: {bad}')
                   zf.extractall(temp)
-
-              ignored = {".git", ".github", "__MACOSX"}
-              settings = [p.parent for p in temp.rglob("settings.gradle") if not ignored.intersection(p.parts)]
-              settings += [p.parent for p in temp.rglob("settings.gradle.kts") if not ignored.intersection(p.parts)]
+              ignored = {'.git', '.github', '__MACOSX'}
+              settings = [p.parent for name in ('settings.gradle', 'settings.gradle.kts') for p in temp.rglob(name) if not ignored.intersection(p.parts)]
               if not settings:
-                  raise SystemExit("ERROR: ZIP contains no settings.gradle(.kts); not a complete Gradle project.")
+                  raise SystemExit('ERROR: ZIP contains no settings.gradle(.kts).')
               project = min(settings, key=lambda p: len(p.parts))
-              print(f"Detected Gradle project root: {project}")
-
               for item in repo.iterdir():
-                  if item.name in {".git", ".github"}:
+                  if item.name in {'.git', '.github'}:
                       continue
-                  if item.is_dir():
-                      shutil.rmtree(item)
-                  else:
-                      item.unlink()
-
+                  if item.is_dir(): shutil.rmtree(item)
+                  else: item.unlink()
               for item in project.iterdir():
-                  if item.name in ignored or item.suffix.lower() == ".zip":
-                      continue
-                  destination = repo / item.name
-                  if item.is_dir():
-                      shutil.copytree(item, destination, dirs_exist_ok=True)
-                  else:
-                      shutil.copy2(item, destination)
-
+                  if item.name in ignored or item.suffix.lower() == '.zip': continue
+                  dest = repo / item.name
+                  if item.is_dir(): shutil.copytree(item, dest, dirs_exist_ok=True)
+                  else: shutil.copy2(item, dest)
               for p in candidates:
-                  if p.exists():
-                      p.unlink()
-              print("ZIP extraction completed successfully.")
-
-          if not ((repo / "settings.gradle").exists() or (repo / "settings.gradle.kts").exists()):
-              raise SystemExit("ERROR: Gradle project root is missing after extraction.")
+                  if p.exists(): p.unlink()
+              print('ZIP extraction completed.')
+          if not ((repo / 'settings.gradle').exists() or (repo / 'settings.gradle.kts').exists()):
+              raise SystemExit('ERROR: Gradle project root missing after extraction.')
           PY
 
       - name: Commit extracted project to repository
@@ -96,12 +77,10 @@ jobs:
           set -euo pipefail
           git add -A
           if ! git diff --cached --quiet; then
-            git -c user.name="github-actions[bot]" \
-                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-                commit -m "Extract uploaded Android project [skip ci]"
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Extract uploaded Android project [skip ci]'
             git push origin HEAD:${GITHUB_REF_NAME}
           else
-            echo "No source changes to commit."
+            echo 'No source changes to commit.'
           fi
 
       - name: Set up Java 17
@@ -113,7 +92,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools,platforms;android-35,build-tools;35.0.0
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -132,7 +111,7 @@ jobs:
           set -euo pipefail
           mapfile -t APKS < <(find . -type f -path '*/build/outputs/apk/*/*.apk' -not -path '*/build/intermediates/*' | sort)
           if [ "${#APKS[@]}" -eq 0 ]; then
-            echo "ERROR: Build finished but no APK was found."
+            echo 'ERROR: Build finished but no APK was found.'
             find . -type f -name '*.apk' -print || true
             exit 1
           fi
