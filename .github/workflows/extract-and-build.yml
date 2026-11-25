@@ -1,87 +1,177 @@
-name: Extract project and build APK
+name: Universal ZIP Extractor and Android APK Builder
 
 on:
   push:
     paths:
-      - "ChessVisionOverlay-Android*.zip"
-      - ".github/workflows/extract-and-build.yml"
+      - '**.zip'
+      - '.github/workflows/extract-and-build.yml'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: universal-android-build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build:
+  extract-and-build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: true
 
-      - name: Extract uploaded project ZIP
+      - name: Find and extract any uploaded ZIP
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t ZIP_FILES < <(find . -maxdepth 1 -type f -name 'ChessVisionOverlay-Android*.zip' -printf '%f\\n' | sort -V)
-          if [ "${#ZIP_FILES[@]}" -eq 0 ]; then
-            echo "No ChessVisionOverlay-Android*.zip file found in repository root."
-            exit 1
-          fi
-          ZIP_FILE="${ZIP_FILES[-1]}"
-          echo "Extracting: $ZIP_FILE"
-          mkdir -p /tmp/chessvision-src
-          unzip -q "$ZIP_FILE" -d /tmp/chessvision-src
-          find /tmp/chessvision-src -mindepth 1 -maxdepth 1 ! -name .github -exec cp -a {} . \\;
-          rm "$ZIP_FILE"
+          python3 <<'PY'
+          from pathlib import Path
+          import shutil, subprocess, tempfile, zipfile, os
+
+          repo = Path.cwd()
+          candidates = [
+              p for p in repo.rglob("*")
+              if p.is_file() and p.suffix.lower() == ".zip"
+              and ".git" not in p.parts and ".github" not in p.parts
+          ]
+          if not candidates:
+              raise SystemExit("ERROR: No .zip archive was found anywhere in the repository.")
+
+          def commit_time(path):
+              try:
+                  return int(subprocess.check_output(
+                      ["git", "log", "-1", "--format=%ct", "--", str(path.relative_to(repo))],
+                      text=True, stderr=subprocess.DEVNULL
+                  ).strip() or "0")
+              except Exception:
+                  return 0
+
+          candidates.sort(key=lambda p: (commit_time(p), p.stat().st_mtime_ns, str(p)))
+          archive = candidates[-1]
+          print(f"Selected uploaded archive: {archive.relative_to(repo)}")
+
+          if not zipfile.is_zipfile(archive):
+              raise SystemExit(f"ERROR: The uploaded file is not a valid ZIP archive: {archive.name}")
+
+          temp = Path(tempfile.mkdtemp(prefix="android-project-"))
+          with zipfile.ZipFile(archive) as zf:
+              bad = zf.testzip()
+              if bad:
+                  raise SystemExit(f"ERROR: ZIP integrity check failed at: {bad}")
+              zf.extractall(temp)
+
+          ignored = {".git", ".github", "__MACOSX"}
+          def valid_project_root(base):
+              settings = [p.parent for p in base.rglob("settings.gradle") if not ignored.intersection(p.parts)]
+              settings += [p.parent for p in base.rglob("settings.gradle.kts") if not ignored.intersection(p.parts)]
+              if settings:
+                  return min(settings, key=lambda p: len(p.parts))
+              wrappers = [p.parent for p in base.rglob("gradlew") if not ignored.intersection(p.parts)]
+              if wrappers:
+                  return min(wrappers, key=lambda p: len(p.parts))
+              builds = [p.parent for name in ("build.gradle", "build.gradle.kts")
+                        for p in base.rglob(name) if not ignored.intersection(p.parts)]
+              if builds:
+                  return min(builds, key=lambda p: len(p.parts))
+              return base
+
+          project = valid_project_root(temp)
+          print(f"Detected project root inside ZIP: {project}")
+
+          # Replace the old extracted project while preserving this workflow and Git metadata.
+          for item in repo.iterdir():
+              if item.name in {".git", ".github"}:
+                  continue
+              if item.is_dir():
+                  shutil.rmtree(item)
+              else:
+                  item.unlink()
+
+          for item in project.iterdir():
+              if item.name in ignored or item.suffix.lower() == ".zip":
+                  continue
+              destination = repo / item.name
+              if item.is_dir():
+                  shutil.copytree(item, destination, dirs_exist_ok=True)
+              else:
+                  shutil.copy2(item, destination)
+
+          # Remove all uploaded archives after successful extraction.
+          for p in candidates:
+              if p.exists():
+                  p.unlink()
+
+          if not ((repo / "settings.gradle").exists() or (repo / "settings.gradle.kts").exists()):
+              raise SystemExit("ERROR: ZIP extracted, but no Gradle settings.gradle(.kts) was found. This does not appear to be a complete Gradle project.")
+          if not (repo / "app").exists() and not any(repo.glob("*/build.gradle*")):
+              print("WARNING: No conventional app/ module found; Gradle build will determine available Android modules.")
+          print("ZIP extraction and Android project-root detection completed.")
+          PY
+
+      - name: Commit extracted project to repository
+        shell: bash
+        run: |
+          set -euo pipefail
           git add -A
           if ! git diff --cached --quiet; then
-            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Extract ChessVisionOverlay Android project [skip ci]"
-            git push
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -m "Extract uploaded Android project [skip ci]"
+            git push origin HEAD:${GITHUB_REF_NAME}
+          else
+            echo "No extracted source changes to commit."
           fi
 
-      - name: Set up JDK 17
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
-      - name: Locate Android NDK and compile Stockfish
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle fallback
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build all Android debug APKs
         shell: bash
         run: |
           set -euo pipefail
-          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-}"
-          if [ -z "$NDK_DIR" ]; then
-            NDK_DIR=$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/"* 2>/dev/null | sort -V | tail -n 1 || true)
+          if [[ -f ./gradlew ]]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon --stacktrace assembleDebug
+          elif [[ -f ./gradlew.bat ]]; then
+            echo "Windows-only Gradle wrapper detected; using installed Gradle."
+            gradle --no-daemon --stacktrace assembleDebug
+          else
+            gradle --no-daemon --stacktrace assembleDebug
           fi
-          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
-            yes | sdkmanager --licenses >/dev/null || true
-            sdkmanager "ndk;26.3.11579264"
-            NDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/26.3.11579264"
+
+      - name: Locate APK outputs
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find . -type f -path '*/build/outputs/apk/*/*.apk' -not -path '*/build/intermediates/*' | sort)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "ERROR: Gradle completed but no debug APK was found."
+            find . -type f -name '*.apk' -print || true
+            exit 1
           fi
-          TOOLCHAIN_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export PATH="$TOOLCHAIN_BIN:$PATH"
-          git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /tmp/Stockfish
-          cd /tmp/Stockfish/src
-          make -j"$(nproc)" net
-          CXX_BIN=$(ls "$TOOLCHAIN_BIN"/aarch64-linux-android2*-clang++ 2>/dev/null | sort -V | head -n 1)
-          test -n "$CXX_BIN"
-          make -j"$(nproc)" build ARCH=armv8 COMP=ndk COMPCXX="$CXX_BIN"
-          llvm-strip stockfish || true
-          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
-          cp stockfish "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
+          printf 'Found APK: %s\n' "${APKS[@]}"
+          printf 'count=%s\n' "${#APKS[@]}" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
-
-      - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
-
-      - name: Upload APK artifact
+      - name: Upload every generated APK
         uses: actions/upload-artifact@v4
         with:
-          name: ChessVisionOverlay-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Android-debug-APKs
+          path: '**/build/outputs/apk/**/*.apk'
           if-no-files-found: error
+          compression-level: 0
