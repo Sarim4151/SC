@@ -4,12 +4,13 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_pill"
+    android:elevation="6dp"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingStart="10dp"
-    android:paddingTop="6dp"
-    android:paddingEnd="10dp"
-    android:paddingBottom="6dp">
+    android:paddingTop="5dp"
+    android:paddingEnd="8dp"
+    android:paddingBottom="5dp">
 
     <TextView
         android:id="@+id/tvDragHandle"
@@ -18,102 +19,128 @@
         android:paddingEnd="6dp"
         android:text="::"
         android:textColor="#F59E0B"
-        android:textSize="16sp"
+        android:textSize="15sp"
         android:textStyle="bold" />
 
     <TextView
         android:id="@+id/tvBestMove"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:minWidth="80dp"
+        android:fontFamily="sans-serif-medium"
+        android:minWidth="74dp"
         android:paddingEnd="6dp"
         android:text="READY"
         android:textColor="#10B981"
         android:textSize="13sp"
         android:textStyle="bold" />
 
-    <Button
-        android:id="@+id/btnBoardToggle"
+    <LinearLayout
+        android:id="@+id/pillActions"
         android:layout_width="wrap_content"
-        android:layout_height="32dp"
-        android:minWidth="0dp"
-        android:paddingStart="7dp"
-        android:paddingEnd="7dp"
-        android:backgroundTint="#2563EB"
-        android:text="Board"
-        android:textAllCaps="false"
-        android:textColor="#FFFFFF"
-        android:textSize="11sp"
-        android:textStyle="bold" />
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnScanNow"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:minWidth="0dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:backgroundTint="#10B981"
+            android:text="Scan"
+            android:textAllCaps="false"
+            android:textColor="#042F2E"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnBoardToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="4dp"
+            android:minWidth="0dp"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:backgroundTint="#2563EB"
+            android:text="Board"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnFlipSide"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="4dp"
+            android:minWidth="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:backgroundTint="#F8FAFC"
+            android:text="♔ W"
+            android:textAllCaps="false"
+            android:textColor="#0F172A"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnLockBoard"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="4dp"
+            android:minWidth="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:backgroundTint="#1E293B"
+            android:text="Lock"
+            android:textAllCaps="false"
+            android:textColor="#E2E8F0"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnResetGame"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="4dp"
+            android:minWidth="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:backgroundTint="#1E293B"
+            android:text="New"
+            android:textAllCaps="false"
+            android:textColor="#E2E8F0"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btnCloseOverlay"
+            android:layout_width="wrap_content"
+            android:layout_height="30dp"
+            android:layout_marginStart="4dp"
+            android:minWidth="0dp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:backgroundTint="#7F1D1D"
+            android:text="×"
+            android:textAllCaps="false"
+            android:textColor="#FECDD3"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
     <Button
-        android:id="@+id/btnScanNow"
+        android:id="@+id/btnCollapsePill"
         android:layout_width="wrap_content"
-        android:layout_height="32dp"
-        android:layout_marginStart="4dp"
-        android:minWidth="0dp"
-        android:paddingStart="7dp"
-        android:paddingEnd="7dp"
-        android:backgroundTint="#059669"
-        android:text="Scan"
-        android:textAllCaps="false"
-        android:textColor="#FFFFFF"
-        android:textSize="11sp" />
-
-    <Button
-        android:id="@+id/btnLockBoard"
-        android:layout_width="wrap_content"
-        android:layout_height="32dp"
+        android:layout_height="30dp"
         android:layout_marginStart="4dp"
         android:minWidth="0dp"
         android:paddingStart="6dp"
         android:paddingEnd="6dp"
         android:backgroundTint="#1E293B"
-        android:text="Lock"
+        android:text="−"
         android:textAllCaps="false"
-        android:textColor="#F8FAFC"
-        android:textSize="11sp" />
-
-    <Button
-        android:id="@+id/btnFlipSide"
-        android:layout_width="wrap_content"
-        android:layout_height="32dp"
-        android:layout_marginStart="4dp"
-        android:minWidth="0dp"
-        android:paddingStart="7dp"
-        android:paddingEnd="7dp"
-        android:backgroundTint="#F8FAFC"
-        android:text="♔ W"
-        android:textAllCaps="false"
-        android:textColor="#0F172A"
-        android:textSize="11sp"
+        android:textColor="#94A3B8"
+        android:textSize="12sp"
         android:textStyle="bold" />
-
-    <Button
-        android:id="@+id/btnResetGame"
-        android:layout_width="wrap_content"
-        android:layout_height="32dp"
-        android:layout_marginStart="4dp"
-        android:minWidth="0dp"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp"
-        android:backgroundTint="#1E293B"
-        android:text="New"
-        android:textAllCaps="false"
-        android:textColor="#F8FAFC"
-        android:textSize="11sp" />
-
-    <Button
-        android:id="@+id/btnCloseOverlay"
-        android:layout_width="wrap_content"
-        android:layout_height="32dp"
-        android:layout_marginStart="4dp"
-        android:minWidth="0dp"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp"
-        android:backgroundTint="#7F1D1D"
-        android:text="X"
-        android:textAllCaps="false"
-        android:textColor="#FFFFFF"
-        android:textSize="11sp" />
 </LinearLayout>

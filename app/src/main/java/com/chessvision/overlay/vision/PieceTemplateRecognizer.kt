@@ -40,6 +40,8 @@ class PieceTemplateRecognizer {
     private val borderG = FloatArray(8)
     private val borderB = FloatArray(8)
     private val interiorLumaBuf = FloatArray(GRID * GRID)
+    private val sortBuf8 = FloatArray(8)
+    private val sortBufInt = FloatArray(GRID * GRID)
 
     @Volatile var isTrained = false
         private set
@@ -164,6 +166,32 @@ class PieceTemplateRecognizer {
             }
         }
         return occupiedOuter >= 26 && emptyMiddle >= 26
+    }
+
+    /**
+     * On a starting board, checks whether the bottom 2 rows (user's side) are brighter (White)
+     * or darker (Black) than the top 2 rows (opponent's side). Returns null if ambiguous.
+     */
+    fun detectBottomIsWhite(snap: BoardSnapshot, extractedAsWhite: Boolean): Boolean? {
+        if (!looksLikeStartingPosition(snap)) return null
+        // When extractedAsWhite=true, rows 6..7 in snap are screen-bottom and rows 0..1 are screen-top.
+        // When extractedAsWhite=false, rows 0..1 in snap are screen-bottom and rows 6..7 are screen-top.
+        var bottomSum = 0f; var bottomCnt = 0
+        var topSum = 0f; var topCnt = 0
+        for (sq in 0 until 64) {
+            val row = sq / 8
+            val isBottom = if (extractedAsWhite) (row == 6 || row == 7) else (row == 0 || row == 1)
+            val isTop = if (extractedAsWhite) (row == 0 || row == 1) else (row == 6 || row == 7)
+            if (isBottom) { bottomSum += snap.squares[sq].interiorLuma; bottomCnt++ }
+            else if (isTop) { topSum += snap.squares[sq].interiorLuma; topCnt++ }
+        }
+        if (bottomCnt == 0 || topCnt == 0) return null
+        val diff = (bottomSum / bottomCnt) - (topSum / topCnt)
+        return when {
+            diff > 35f -> true
+            diff < -35f -> false
+            else -> null
+        }
     }
 
     fun learnFromStartingPosition(snap: BoardSnapshot, context: Context? = null): Boolean {
@@ -368,9 +396,8 @@ class PieceTemplateRecognizer {
         if (!isTrained) return BoardUpdateResult.NoChange
         val scores = scoreAllSquares(snap)
         val curMis = occupancyColorMismatches(currentState.board, snap)
-        // If current state already matches 100% of squares and it's our turn, keep it!
-        if (curMis == 0 && currentState.whiteToMove == playingWhite && currentState.isLegalForStockfish()) {
-            return BoardUpdateResult.NoChange
+        if (curMis == 0 && currentState.isLegalForStockfish()) {
+            return if (currentState.whiteToMove == playingWhite) BoardUpdateResult.NoChange else BoardUpdateResult.OpponentTurn
         }
 
         val currentScore = scoreBoard(currentState.board, scores)
@@ -412,11 +439,11 @@ class PieceTemplateRecognizer {
     }
 
     private fun median8(a: FloatArray): Float {
-        val c = a.copyOf(); c.sort(); return (c[3] + c[4]) * 0.5f
+        a.copyInto(sortBuf8); sortBuf8.sort(); return (sortBuf8[3] + sortBuf8[4]) * 0.5f
     }
 
     private fun medianSlice(a: FloatArray, len: Int): Float {
-        val c = a.copyOf(len); c.sort(); return c[len / 2]
+        a.copyInto(sortBufInt, 0, 0, len); sortBufInt.sort(0, len); return sortBufInt[len / 2]
     }
 
     private fun colorDist(r1: Float, g1: Float, b1: Float, r2: Float, g2: Float, b2: Float) =
@@ -439,6 +466,7 @@ class PieceTemplateRecognizer {
 
 sealed class BoardUpdateResult {
     object NoChange : BoardUpdateResult()
+    object OpponentTurn : BoardUpdateResult()
     data class Moves(val moves: List<ChessMove>) : BoardUpdateResult()
     data class FullResync(val board: CharArray, val nextWhiteToMove: Boolean) : BoardUpdateResult()
 }

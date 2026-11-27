@@ -78,6 +78,9 @@ class ChessOverlayService : Service() {
     @Volatile private var isBusy = false
     @Volatile private var gotFirstFrame = false
     @Volatile private var frameCounter = 0L
+    @Volatile private var lastExtractMs = 0L
+    @Volatile private var captureFreshNow = false
+    private var pillCollapsed = false
     @Volatile private var latestSnap: BoardSnapshot? = null
     @Volatile private var lastBestUci: String? = null
     @Volatile private var manualOnlyMode = false
@@ -206,6 +209,13 @@ class ChessOverlayService : Service() {
             btnFlipSide?.setOnClickListener { flipPlayerColor() }
             pill.findViewById<Button>(R.id.btnResetGame).setOnClickListener { resetGameAndLearn() }
             pill.findViewById<Button>(R.id.btnCloseOverlay).setOnClickListener { stopSelf() }
+            val pillActions = pill.findViewById<View>(R.id.pillActions)
+            val btnCollapse = pill.findViewById<Button>(R.id.btnCollapsePill)
+            btnCollapse.setOnClickListener {
+                pillCollapsed = !pillCollapsed
+                pillActions.visibility = if (pillCollapsed) View.GONE else View.VISIBLE
+                btnCollapse.text = if (pillCollapsed) "+" else "−"
+            }
             windowManager.addView(pill, pillParams)
             controlPillView = pill
         }
@@ -347,6 +357,7 @@ class ChessOverlayService : Service() {
                     tvBestMove?.text = if (playingWhite) "WHITE..." else "BLACK..."
                 }
                 // Wait for a fresh frame captured with the new playingWhite orientation
+                captureFreshNow = true
                 val countBefore = frameCounter
                 var waited = 0L
                 while (frameCounter == countBefore && waited < 300L) {
@@ -423,7 +434,10 @@ class ChessOverlayService : Service() {
             val img = try { r.acquireLatestImage() } catch (_: Exception) { null } ?: return@setOnImageAvailableListener
             try {
                 val rect = lockedBoardRect
-                if (rect != null) {
+                val now = System.currentTimeMillis()
+                if (rect != null && (captureFreshNow || now - lastExtractMs >= 250L)) {
+                    lastExtractMs = now
+                    captureFreshNow = false
                     val snap = recognizer.extractSnapshot(img, rect, playingWhite)
                     if (snap != null) {
                         latestSnap = snap
@@ -462,6 +476,7 @@ class ChessOverlayService : Service() {
         val before = latestSnap
         if (arrowView?.hasVisibleArrow == true) {
             val countBefore = frameCounter
+            captureFreshNow = true
             withContext(Dispatchers.Main) { arrowView?.setHiddenForCapture(true) }
             var waited = 0L
             while (frameCounter == countBefore && waited < 350L) {
@@ -488,6 +503,15 @@ class ChessOverlayService : Service() {
                 when (val update = recognizer.resolveManualScan(clean, gameState, playingWhite)) {
                     is BoardUpdateResult.Moves -> { for (m in update.moves) gameState.applyMove(m) }
                     is BoardUpdateResult.FullResync -> gameState.setFromRecognizedBoard(update.board, playingWhite)
+                    is BoardUpdateResult.OpponentTurn -> {
+                        lastBestUci = null
+                        withContext(Dispatchers.Main) {
+                            arrowView?.updateOverlay(lockedBoardRect, null, playingWhite)
+                            miniBoardView?.updateBoard(gameState, playingWhite, null)
+                            tvBestMove?.text = "OPP TURN"
+                        }
+                        return@launch
+                    }
                     is BoardUpdateResult.NoChange -> {}
                 }
                 analyzeCurrentPosition(clean)
@@ -496,6 +520,15 @@ class ChessOverlayService : Service() {
     }
 
     private suspend fun analyzeCurrentPosition(cleanSnap: BoardSnapshot?) {
+        if (gameState.whiteToMove != playingWhite) {
+            lastBestUci = null
+            withContext(Dispatchers.Main) {
+                arrowView?.updateOverlay(lockedBoardRect, null, playingWhite)
+                miniBoardView?.updateBoard(gameState, playingWhite, null)
+                tvBestMove?.text = "OPP TURN"
+            }
+            return
+        }
         withContext(Dispatchers.Main) { tvBestMove?.text = "THINK..." }
         var res = stockfish.findBestMove(gameState, moveTimeMs)
 
@@ -516,9 +549,20 @@ class ChessOverlayService : Service() {
             val finalMove = res?.bestMove
             if (finalMove != null && finalMove.length >= 4) {
                 val fc2 = finalMove[0] - 'a'; val fr2 = '8' - finalMove[1]; val fromSq2 = fr2 * 8 + fc2
-                if (fromSq2 in 0..63 && !recognizer.isSquareOwnedBy(cleanSnap, fromSq2, playingWhite)) {
+                val boardPiece = if (fromSq2 in 0..63) gameState.board[fromSq2] else '.'
+                val pieceMatchesSide = boardPiece != '.' && ((boardPiece in 'A'..'Z') == playingWhite)
+                if (fromSq2 !in 0..63 || !pieceMatchesSide || !recognizer.isSquareOwnedBy(cleanSnap, fromSq2, playingWhite)) {
                     res = null
                 }
+            }
+        }
+        // Even in manual mode, guarantee the suggested move belongs to playingWhite
+        val checkMove = res?.bestMove
+        if (checkMove != null && checkMove.length >= 4) {
+            val fc3 = checkMove[0] - 'a'; val fr3 = '8' - checkMove[1]; val fromSq3 = fr3 * 8 + fc3
+            val p3 = if (fromSq3 in 0..63) gameState.board[fromSq3] else '.'
+            if (p3 == '.' || ((p3 in 'A'..'Z') != playingWhite)) {
+                res = null
             }
         }
 
@@ -554,6 +598,19 @@ class ChessOverlayService : Service() {
                 var learned = true
                 if (!manualOnlyMode) {
                     delay(140L)
+                    val initialSnap = latestSnap
+                    if (initialSnap != null) {
+                        val detectedWhite = recognizer.detectBottomIsWhite(initialSnap, playingWhite)
+                        if (detectedWhite != null && detectedWhite != playingWhite) {
+                            playingWhite = detectedWhite
+                            withContext(Dispatchers.Main) { updateSideButtons() }
+                            // Wait for next frame extracted with the corrected playingWhite orientation
+                            captureFreshNow = true
+                            val cBefore = frameCounter
+                            var w = 0L
+                            while (frameCounter == cBefore && w < 300L) { delay(25L); w += 25L }
+                        }
+                    }
                     learned = latestSnap?.let { recognizer.learnFromStartingPosition(it, applicationContext) } ?: false
                 }
                 if (!manualOnlyMode && !learned && !recognizer.isTrained) {

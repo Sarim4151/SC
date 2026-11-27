@@ -72,6 +72,7 @@ class StockfishEngine(private val context: Context) {
             if (!uciOk) { diagnosticMessage = "uci failed"; return false }
             sendRaw("setoption name Threads value $threads")
             sendRaw("setoption name Hash value $hashMb")
+            sendRaw("setoption name Ponder value false")
             sendRaw("isready")
             val (readyOk, _) = waitForToken("readyok")
             if (!readyOk) { diagnosticMessage = "ready failed"; return false }

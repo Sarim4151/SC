@@ -2,53 +2,99 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0F172A"
+    android:background="#090D16"
     android:fillViewport="true">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="24dp">
+        android:paddingStart="20dp"
+        android:paddingTop="24dp"
+        android:paddingEnd="20dp"
+        android:paddingBottom="28dp">
 
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="ChessVision Overlay v5.3"
-            android:textColor="#F8FAFC"
-            android:textSize="26sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="ChessVision"
+                    android:textColor="#F8FAFC"
+                    android:textSize="28sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="Stockfish Overlay  •  v5.5"
+                    android:textColor="#64748B"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill"
+                android:paddingStart="12dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="6dp"
+                android:text="Ready"
+                android:textColor="#10B981"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/tvEngineDiag"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card"
+            android:paddingStart="14dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="10dp"
             android:text="Engine check: testing Stockfish..."
             android:textColor="#FBBF24"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:background="@drawable/bg_pill"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card"
             android:orientation="vertical"
             android:padding="16dp">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Playing As"
-                android:textColor="#E2E8F0"
-                android:textSize="14sp"
+                android:letterSpacing="0.06"
+                android:text="YOUR PIECE COLOR"
+                android:textColor="#94A3B8"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <RadioGroup
                 android:id="@+id/rgSide"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="6dp"
                 android:orientation="horizontal">
 
                 <RadioButton
@@ -56,33 +102,38 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:buttonTint="#10B981"
                     android:checked="true"
-                    android:text="White (Bottom)"
-                    android:textColor="#F8FAFC" />
+                    android:text="♔ White"
+                    android:textColor="#F8FAFC"
+                    android:textSize="14sp" />
 
                 <RadioButton
                     android:id="@+id/rbBlack"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Black (Bottom)"
-                    android:textColor="#F8FAFC" />
+                    android:buttonTint="#10B981"
+                    android:text="♚ Black"
+                    android:textColor="#F8FAFC"
+                    android:textSize="14sp" />
             </RadioGroup>
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:text="Stockfish Speed"
-                android:textColor="#E2E8F0"
-                android:textSize="14sp"
+                android:letterSpacing="0.06"
+                android:text="STOCKFISH THINK TIME"
+                android:textColor="#94A3B8"
+                android:textSize="11sp"
                 android:textStyle="bold" />
 
             <RadioGroup
                 android:id="@+id/rgSpeed"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="6dp"
                 android:orientation="horizontal">
 
                 <RadioButton
@@ -90,57 +141,44 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Fast (100ms)"
-                    android:textColor="#F8FAFC" />
+                    android:buttonTint="#10B981"
+                    android:text="100ms"
+                    android:textColor="#F8FAFC"
+                    android:textSize="13sp" />
 
                 <RadioButton
                     android:id="@+id/rbFast"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:buttonTint="#10B981"
                     android:checked="true"
-                    android:text="Normal (200ms)"
-                    android:textColor="#F8FAFC" />
+                    android:text="200ms"
+                    android:textColor="#F8FAFC"
+                    android:textSize="13sp" />
 
                 <RadioButton
                     android:id="@+id/rbStrong"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Strong (400ms)"
-                    android:textColor="#F8FAFC" />
+                    android:buttonTint="#10B981"
+                    android:text="400ms"
+                    android:textColor="#F8FAFC"
+                    android:textSize="13sp" />
             </RadioGroup>
         </LinearLayout>
-
-        <TextView
-            android:id="@+id/tvStatus"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Status: Ready"
-            android:textColor="#10B981"
-            android:textSize="14sp" />
 
         <Button
             android:id="@+id/btnOverlayPerm"
             android:layout_width="match_parent"
-            android:layout_height="50dp"
-            android:layout_marginTop="12dp"
-            android:backgroundTint="#334155"
+            android:layout_height="48dp"
+            android:layout_marginTop="16dp"
+            android:backgroundTint="#1E293B"
             android:text="1. Grant Draw Over Apps Permission"
             android:textAllCaps="false"
-            android:textColor="#FFFFFF" />
-
-        <Button
-            android:id="@+id/btnStartManual"
-            android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:layout_marginTop="10dp"
-            android:backgroundTint="#2563EB"
-            android:text="2A. Start Manual Mini-Board (Works Everywhere)"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF"
-            android:textStyle="bold" />
+            android:textColor="#E2E8F0"
+            android:textSize="14sp" />
 
         <Button
             android:id="@+id/btnStartOverlay"
@@ -148,28 +186,61 @@
             android:layout_height="54dp"
             android:layout_marginTop="10dp"
             android:backgroundTint="#10B981"
-            android:text="2B. Start Screen-Scan + Manual Overlay"
+            android:text="2A. Start Screen-Scan + Manual Overlay"
+            android:textAllCaps="false"
+            android:textColor="#042F2E"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnStartManual"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="#2563EB"
+            android:text="2B. Start Manual Mini-Board Only"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnStopOverlay"
             android:layout_width="match_parent"
-            android:layout_height="46dp"
+            android:layout_height="44dp"
             android:layout_marginTop="10dp"
-            android:backgroundTint="#EF4444"
+            android:backgroundTint="#3F1D2B"
             android:text="Stop Overlay"
             android:textAllCaps="false"
-            android:textColor="#FFFFFF" />
+            android:textColor="#FDA4AF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
-        <TextView
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:lineSpacingExtra="4dp"
-            android:text="Manual Mode (100% Accurate, works even on black/protected screens):\n• Tap Play SF on the mini-board to apply Stockfish's suggested move in 1 tap.\n• Tap opponent's piece -> destination square -> Stockfish immediately shows your next winning green arrow!"
-            android:textColor="#94A3B8"
-            android:textSize="12sp" />
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:letterSpacing="0.06"
+                android:text="QUICK GUIDE"
+                android:textColor="#94A3B8"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:lineSpacingExtra="4dp"
+                android:text="• Tap Lock on a fresh board, then New once to learn your piece theme.\n• Tap Scan after your opponent moves, or tap Board for manual input.\n• Tap ♔ W / ♚ B anytime to flip your color, or − to minimize the pill."
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>
