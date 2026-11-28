@@ -73,6 +73,8 @@ class StockfishEngine(private val context: Context) {
             sendRaw("setoption name Threads value $threads")
             sendRaw("setoption name Hash value $hashMb")
             sendRaw("setoption name Ponder value false")
+            sendRaw("setoption name Skill Level value 20")
+            sendRaw("setoption name Move Overhead value 30")
             sendRaw("isready")
             val (readyOk, _) = waitForToken("readyok")
             if (!readyOk) { diagnosticMessage = "ready failed"; return false }

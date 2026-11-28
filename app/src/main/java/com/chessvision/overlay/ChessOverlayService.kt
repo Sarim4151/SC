@@ -73,7 +73,7 @@ class ChessOverlayService : Service() {
     private val recognizer = PieceTemplateRecognizer()
 
     @Volatile private var playingWhite = true
-    @Volatile private var moveTimeMs = 200L
+    @Volatile private var moveTimeMs = 350L
     @Volatile private var lockedBoardRect: Rect? = null
     @Volatile private var isBusy = false
     @Volatile private var gotFirstFrame = false
@@ -104,7 +104,7 @@ class ChessOverlayService : Service() {
             ACTION_START_MANUAL -> {
                 manualOnlyMode = true
                 playingWhite = intent.getBooleanExtra(EXTRA_PLAYING_WHITE, true)
-                moveTimeMs = intent.getLongExtra(EXTRA_MOVE_TIME_MS, 200L)
+                moveTimeMs = intent.getLongExtra(EXTRA_MOVE_TIME_MS, 350L)
                 startForegroundWithNotification(isMediaProjection = false)
                 setupOverlayViews()
                 showMiniBoard()
@@ -113,7 +113,7 @@ class ChessOverlayService : Service() {
             ACTION_START -> {
                 manualOnlyMode = false
                 playingWhite = intent.getBooleanExtra(EXTRA_PLAYING_WHITE, true)
-                moveTimeMs = intent.getLongExtra(EXTRA_MOVE_TIME_MS, 200L)
+                moveTimeMs = intent.getLongExtra(EXTRA_MOVE_TIME_MS, 350L)
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val resultData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)

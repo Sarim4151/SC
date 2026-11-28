@@ -39,7 +39,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Stockfish Overlay  •  v5.5"
+                    android:text="Stockfish Overlay  •  v5.6"
                     android:textColor="#64748B"
                     android:textSize="13sp" />
             </LinearLayout>
@@ -142,7 +142,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:buttonTint="#10B981"
-                    android:text="100ms"
+                    android:text="150ms"
                     android:textColor="#F8FAFC"
                     android:textSize="13sp" />
 
@@ -153,7 +153,7 @@
                     android:layout_weight="1"
                     android:buttonTint="#10B981"
                     android:checked="true"
-                    android:text="200ms"
+                    android:text="350ms"
                     android:textColor="#F8FAFC"
                     android:textSize="13sp" />
 
@@ -163,7 +163,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:buttonTint="#10B981"
-                    android:text="400ms"
+                    android:text="700ms"
                     android:textColor="#F8FAFC"
                     android:textSize="13sp" />
             </RadioGroup>

@@ -40,9 +40,9 @@ class MainActivity : AppCompatActivity() {
     private fun selectedSideAndTime(): Pair<Boolean, Long> {
         val playingWhite = rgSide.checkedRadioButtonId == R.id.rbWhite
         val moveTimeMs = when (rgSpeed.checkedRadioButtonId) {
-            R.id.rbUltraFast -> 100L
-            R.id.rbStrong -> 400L
-            else -> 200L
+            R.id.rbUltraFast -> 150L
+            R.id.rbStrong -> 700L
+            else -> 350L
         }
         return playingWhite to moveTimeMs
     }

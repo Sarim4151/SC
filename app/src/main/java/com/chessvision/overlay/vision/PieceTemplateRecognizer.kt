@@ -76,6 +76,7 @@ class PieceTemplateRecognizer {
                     } else { borderR[bi] = 0f; borderG[bi] = 0f; borderB[bi] = 0f }
                 }
                 val bgR = median8(borderR); val bgG = median8(borderG); val bgB = median8(borderB)
+                val isYellowBg = bgR > 185f && bgG > 175f && bgB < 145f
 
                 for (gy in 0 until GRID) {
                     val py = (rect.top + (sr + 0.10f + (gy / (GRID - 1f)) * 0.80f) * sqH).toInt().coerceIn(0, imgH - 1)
@@ -93,7 +94,8 @@ class PieceTemplateRecognizer {
                         rScratch[k] = r; gScratch[k] = g; bScratch[k] = b
                         lumaScratch[k] = 0.299f * r + 0.587f * g + 0.114f * b
                         val maxDiff = max(abs(r - bgR), max(abs(g - bgG), abs(b - bgB)))
-                        rawFgScratch[k] = maxDiff > 27f
+                        val yellowPx = isYellowBg && r > 185f && g > 175f && b < 150f
+                        rawFgScratch[k] = maxDiff > 27f && !yellowPx
                     }
                 }
 
@@ -118,8 +120,12 @@ class PieceTemplateRecognizer {
                         if (right - left >= 2) {
                             for (gx in (left + 1) until right) {
                                 val k = rowBase + gx
+                                val r = rScratch[k]; val g = gScratch[k]; val b = bScratch[k]
+                                if (isYellowBg && r > 185f && g > 175f && b < 150f) continue
+                                val md = max(abs(r - bgR), max(abs(g - bgG), abs(b - bgB)))
+                                if (md < 12f && lumaScratch[k] < 240f) continue
                                 interiorLumaBuf[intCount++] = lumaScratch[k]
-                                intR += rScratch[k]; intG += gScratch[k]; intB += bScratch[k]
+                                intR += r; intG += g; intB += b
                             }
                         }
                     } else {
@@ -132,8 +138,8 @@ class PieceTemplateRecognizer {
                 val coverage = fgCount.toFloat() / (GRID * GRID)
                 val interiorLuma: Float
                 val fgR: Float; val fgG: Float; val fgB: Float
-                if (intCount > 0) {
-                    interiorLuma = medianSlice(interiorLumaBuf, intCount)
+                if (intCount >= 4) {
+                    interiorLuma = percentile60Slice(interiorLumaBuf, intCount)
                     fgR = intR / intCount; fgG = intG / intCount; fgB = intB / intCount
                 } else {
                     interiorLuma = 0.299f * bgR + 0.587f * bgG + 0.114f * bgB
@@ -242,13 +248,13 @@ class PieceTemplateRecognizer {
                 for (v in (templateEdges[cls] ?: FloatArray(INNER * INNER))) bb.putFloat(v)
             }
             context.getSharedPreferences(THEME_PREFS, Context.MODE_PRIVATE).edit()
-                .putString("templates_v6", Base64.encodeToString(bb.array(), Base64.NO_WRAP)).apply()
+                .putString("templates_v7", Base64.encodeToString(bb.array(), Base64.NO_WRAP)).apply()
         } catch (_: Exception) {}
     }
 
     fun loadTemplates(context: Context): Boolean {
         return try {
-            val encoded = context.getSharedPreferences(THEME_PREFS, Context.MODE_PRIVATE).getString("templates_v6", null) ?: return false
+            val encoded = context.getSharedPreferences(THEME_PREFS, Context.MODE_PRIVATE).getString("templates_v7", null) ?: return false
             val bb = ByteBuffer.wrap(Base64.decode(encoded, Base64.NO_WRAP))
             emptyCoverageThresh = bb.float; emptyEdgeThresh = bb.float
             whiteLuma = bb.float; blackLuma = bb.float
@@ -421,11 +427,11 @@ class PieceTemplateRecognizer {
                 if (sc > best2Score) { best2Score = sc; best2Moves = listOf(m1, m2); best2Mis = mis }
             }
         }
-        if (best2Moves != null && best2Mis <= 1 && best2Score >= best1Score - 0.1f) {
+        if (best2Moves != null && best2Mis <= 2 && best2Score >= best1Score - 0.25f) {
             val t = currentState.copy(); for (m in best2Moves) t.applyMove(m)
             if (t.whiteToMove == playingWhite && t.isLegalForStockfish()) return BoardUpdateResult.Moves(best2Moves)
         }
-        if (best1Move != null && best1Mis <= 1 && best1Score > currentScore - 1.0f) {
+        if (best1Move != null && best1Mis <= 2 && best1Score > currentScore - 1.0f) {
             val t = currentState.copy(); t.applyMove(best1Move)
             if (t.whiteToMove == playingWhite && t.isLegalForStockfish()) return BoardUpdateResult.Moves(listOf(best1Move))
         }
@@ -442,8 +448,9 @@ class PieceTemplateRecognizer {
         a.copyInto(sortBuf8); sortBuf8.sort(); return (sortBuf8[3] + sortBuf8[4]) * 0.5f
     }
 
-    private fun medianSlice(a: FloatArray, len: Int): Float {
-        a.copyInto(sortBufInt, 0, 0, len); sortBufInt.sort(0, len); return sortBufInt[len / 2]
+    private fun percentile60Slice(a: FloatArray, len: Int): Float {
+        a.copyInto(sortBufInt, 0, 0, len); sortBufInt.sort(0, len)
+        return sortBufInt[((len * 60) / 100).coerceIn(0, len - 1)]
     }
 
     private fun colorDist(r1: Float, g1: Float, b1: Float, r2: Float, g2: Float, b2: Float) =
