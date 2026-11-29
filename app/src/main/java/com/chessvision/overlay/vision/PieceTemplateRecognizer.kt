@@ -406,35 +406,77 @@ class PieceTemplateRecognizer {
             return if (currentState.whiteToMove == playingWhite) BoardUpdateResult.NoChange else BoardUpdateResult.OpponentTurn
         }
 
-        val currentScore = scoreBoard(currentState.board, scores)
         val legal1 = currentState.generateLegalMoves()
         var best1Move: ChessMove? = null; var best1Score = Float.NEGATIVE_INFINITY; var best1Mis = 99
-        val scored1 = ArrayList<Pair<ChessMove, Float>>(legal1.size)
         for (m in legal1) {
             val next = currentState.copy(); next.applyMove(m)
             val mis = occupancyColorMismatches(next.board, snap)
-            val s = scoreBoard(next.board, scores) - mis * 6.0f
-            scored1.add(m to s)
-            if (s > best1Score) { best1Score = s; best1Move = m; best1Mis = mis }
+            val s = scoreBoard(next.board, scores) - mis * 8.0f
+            if (mis < best1Mis || (mis == best1Mis && s > best1Score)) {
+                best1Mis = mis; best1Score = s; best1Move = m
+            }
         }
+
+        // Exact 2-ply search: first prioritize moves whose origin square actually vacated (100% mathematically guaranteed
+        // for any legal 2-ply sequence including captures/recaptures/any piece played), then fall back to all legal1.
+        val moverIsWhite = currentState.whiteToMove
+        val vacatedFirst = legal1.filter { m ->
+            val fromSq = m.fromRow * 8 + m.fromCol
+            !isSquareOwnedBy(snap, fromSq, moverIsWhite)
+        }
+        val m1Candidates = if (vacatedFirst.isNotEmpty()) vacatedFirst else legal1
+
         var best2Moves: List<ChessMove>? = null; var best2Score = Float.NEGATIVE_INFINITY; var best2Mis = 99
-        for ((m1, _) in scored1.sortedByDescending { it.second }.take(18)) {
+        for (m1 in m1Candidates) {
             val s1 = currentState.copy(); s1.applyMove(m1)
             for (m2 in s1.generateLegalMoves()) {
                 val s2 = s1.copy(); s2.applyMove(m2)
                 val mis = occupancyColorMismatches(s2.board, snap)
-                val sc = scoreBoard(s2.board, scores) - mis * 6.0f
-                if (sc > best2Score) { best2Score = sc; best2Moves = listOf(m1, m2); best2Mis = mis }
+                if (mis > best2Mis + 1) continue
+                val sc = scoreBoard(s2.board, scores) - mis * 8.0f
+                if (mis < best2Mis || (mis == best2Mis && sc > best2Score)) {
+                    best2Mis = mis; best2Score = sc; best2Moves = listOf(m1, m2)
+                }
             }
         }
-        if (best2Moves != null && best2Mis <= 2 && best2Score >= best1Score - 0.25f) {
+
+        // If 2-ply search on vacatedFirst didn't find a near-perfect match (mis <= 1), check remaining legal1 moves too
+        if (best2Mis > 1 && vacatedFirst.isNotEmpty() && vacatedFirst.size < legal1.size) {
+            val vacatedSet = vacatedFirst.toHashSet()
+            for (m1 in legal1) {
+                if (m1 in vacatedSet) continue
+                val s1 = currentState.copy(); s1.applyMove(m1)
+                for (m2 in s1.generateLegalMoves()) {
+                    val s2 = s1.copy(); s2.applyMove(m2)
+                    val mis = occupancyColorMismatches(s2.board, snap)
+                    if (mis > best2Mis) continue
+                    val sc = scoreBoard(s2.board, scores) - mis * 8.0f
+                    if (mis < best2Mis || (mis == best2Mis && sc > best2Score)) {
+                        best2Mis = mis; best2Score = sc; best2Moves = listOf(m1, m2)
+                    }
+                }
+            }
+        }
+
+        // 1. Prefer 2-ply legal sequence whenever it lands on our turn with <= 2 mismatches and beats 1-ply
+        if (best2Moves != null && best2Mis <= 2 && (best2Mis < best1Mis || (best2Mis == best1Mis && best2Score >= best1Score - 0.25f))) {
             val t = currentState.copy(); for (m in best2Moves) t.applyMove(m)
             if (t.whiteToMove == playingWhite && t.isLegalForStockfish()) return BoardUpdateResult.Moves(best2Moves)
         }
-        if (best1Move != null && best1Mis <= 2 && best1Score > currentScore - 1.0f) {
+
+        // 2. Check 1-ply legal move:
+        //    - If it lands on our turn (opponent just moved), apply and analyze!
+        //    - If it lands on opponent's turn with exact match (user tapped Scan right after their own move),
+        //      apply it to stay in sync and return OpponentTurnWithMove!
+        if (best1Move != null && best1Mis <= 2) {
             val t = currentState.copy(); t.applyMove(best1Move)
-            if (t.whiteToMove == playingWhite && t.isLegalForStockfish()) return BoardUpdateResult.Moves(listOf(best1Move))
+            if (t.isLegalForStockfish()) {
+                if (t.whiteToMove == playingWhite) return BoardUpdateResult.Moves(listOf(best1Move))
+                if (best1Mis == 0) return BoardUpdateResult.SyncOpponentTurn(best1Move)
+            }
         }
+
+        // 3. Fallback: full board resync (e.g. skipped turns or mid-game jump)
         val directBoard = recognizeFullBoard(snap, playingWhite)
         val checkState = ChessGameState()
         checkState.setFromRecognizedBoard(directBoard, playingWhite)
@@ -474,6 +516,7 @@ class PieceTemplateRecognizer {
 sealed class BoardUpdateResult {
     object NoChange : BoardUpdateResult()
     object OpponentTurn : BoardUpdateResult()
+    data class SyncOpponentTurn(val move: ChessMove) : BoardUpdateResult()
     data class Moves(val moves: List<ChessMove>) : BoardUpdateResult()
     data class FullResync(val board: CharArray, val nextWhiteToMove: Boolean) : BoardUpdateResult()
 }

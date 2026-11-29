@@ -474,15 +474,20 @@ class ChessOverlayService : Service() {
 
     private suspend fun captureCleanSnapshot(): BoardSnapshot? {
         val before = latestSnap
+        val countBefore = frameCounter
+        captureFreshNow = true
         if (arrowView?.hasVisibleArrow == true) {
-            val countBefore = frameCounter
-            captureFreshNow = true
             withContext(Dispatchers.Main) { arrowView?.setHiddenForCapture(true) }
             var waited = 0L
             while (frameCounter == countBefore && waited < 350L) {
                 delay(25L); waited += 25L
             }
             delay(40L)
+        } else {
+            var waited = 0L
+            while (frameCounter == countBefore && waited < 140L) {
+                delay(20L); waited += 20L
+            }
         }
         return latestSnap ?: before
     }
@@ -503,6 +508,16 @@ class ChessOverlayService : Service() {
                 when (val update = recognizer.resolveManualScan(clean, gameState, playingWhite)) {
                     is BoardUpdateResult.Moves -> { for (m in update.moves) gameState.applyMove(m) }
                     is BoardUpdateResult.FullResync -> gameState.setFromRecognizedBoard(update.board, playingWhite)
+                    is BoardUpdateResult.SyncOpponentTurn -> {
+                        gameState.applyMove(update.move)
+                        lastBestUci = null
+                        withContext(Dispatchers.Main) {
+                            arrowView?.updateOverlay(lockedBoardRect, null, playingWhite)
+                            miniBoardView?.updateBoard(gameState, playingWhite, null)
+                            tvBestMove?.text = "OPP TURN"
+                        }
+                        return@launch
+                    }
                     is BoardUpdateResult.OpponentTurn -> {
                         lastBestUci = null
                         withContext(Dispatchers.Main) {

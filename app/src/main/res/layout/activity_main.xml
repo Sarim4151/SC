@@ -39,7 +39,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Stockfish Overlay  •  v5.6"
+                    android:text="Stockfish Overlay  •  v5.7"
                     android:textColor="#64748B"
                     android:textSize="13sp" />
             </LinearLayout>
